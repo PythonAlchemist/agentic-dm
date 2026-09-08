@@ -246,3 +246,73 @@ def test_a_short_password_is_refused(monkeypatch):
     client = TestClient(app)
     r = client.post("/auth/register", json={"email": "test-l@example.com", "password": "short"})
     assert r.status_code == 422
+
+
+def _mint_or_skip(session, *, slug: str, inviter: str) -> str:
+    # `mint_invite` MATCHes the campaign and raises if it is absent. These
+    # tests are `@pytest.mark.neo4j` and CI runs `-m "not neo4j"`, so on a
+    # database that has simply never held `p13-home` this should read as
+    # "not applicable here," not as an error.
+    try:
+        return identity.mint_invite(session, slug=slug, inviter=inviter)
+    except ValueError:
+        pytest.skip(f"campaign {slug!r} is not in this database")
+
+
+@pytest.mark.neo4j
+def test_an_invite_names_the_table_and_no_book(clean_accounts):
+    with neo4j_session() as session:
+        code = _mint_or_skip(session, slug="p13-home", inviter="Chris")
+    client = TestClient(app)
+
+    # Readable with NO credential at all -- that is the whole point.
+    seen = client.get(f"/invite/{code}")
+    assert seen.status_code == 200
+    body = seen.json()
+    assert body["inviter"] == "Chris"
+    assert body["campaign"] == "p13-home"
+    # Nothing else. A leaked code must not be a reading licence.
+    assert set(body) == {"campaign", "campaign_name", "inviter"}
+
+
+@pytest.mark.neo4j
+def test_an_unknown_code_is_404_not_500(clean_accounts):
+    client = TestClient(app)
+    assert client.get("/invite/not-a-real-code").status_code == 404
+
+
+@pytest.mark.neo4j
+def test_accepting_an_invite_creates_an_account_and_seats_it(clean_accounts):
+    from backend.campaign import roles
+
+    with neo4j_session() as session:
+        code = _mint_or_skip(session, slug="p13-home", inviter="Chris")
+    client = TestClient(app)
+
+    taken = client.post(
+        f"/invite/{code}/accept",
+        json={"email": "test-m@example.com", "password": PASSWORD},
+    )
+    assert taken.status_code == 200
+    token = taken.json()["token"]
+
+    with neo4j_session() as session:
+        assert roles.role_of(session, slug="p13-home", reader="test-m@example.com") == "player"
+    assert client.get(
+        "/api/table/books", headers={"Authorization": f"Bearer {token}"}
+    ).status_code == 200
+
+
+@pytest.mark.neo4j
+def test_a_code_is_spent_once(clean_accounts):
+    with neo4j_session() as session:
+        code = _mint_or_skip(session, slug="p13-home", inviter="Chris")
+    client = TestClient(app)
+    first = client.post(
+        f"/invite/{code}/accept", json={"email": "test-n@example.com", "password": PASSWORD}
+    )
+    second = client.post(
+        f"/invite/{code}/accept", json={"email": "test-o@example.com", "password": PASSWORD}
+    )
+    assert first.status_code == 200
+    assert second.status_code == 410

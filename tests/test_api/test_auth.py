@@ -154,6 +154,23 @@ class TestTheGateLetsTheRightPeopleThrough:
         assert "access-control-allow-origin" in response.headers
 
 
+class TestInvitePathIsOpenButApiIsNot:
+    """`OPEN_PATHS` is an exact-match set and cannot name `/invite/{code}` --
+    the code is part of the path -- so the gate widens with a prefix check
+    instead. This is the test that the widening is narrow: an invite path
+    answers with no credential, and an `/api` path on that SAME gated
+    deployment still does not."""
+
+    def test_an_invite_path_needs_no_credential(self, gated):
+        # No book text lives behind this path either way -- a 404 for an
+        # unknown code is still "reached the route," which is the point.
+        response = gated.get("/invite/not-a-real-code")
+        assert response.status_code != 401
+
+    def test_an_api_path_is_still_refused_on_the_same_deployment(self, gated):
+        assert gated.get("/api/table/books").status_code == 401
+
+
 class TestOpenWhenNothingIsConfigured:
     """What keeps local development and the other 2,281 tests working."""
 

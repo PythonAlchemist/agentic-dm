@@ -32,6 +32,7 @@ from backend import player
 from backend.api.routes.homebrew import dm_only, guard
 from backend.campaign import (
     assets,
+    identity,
     inventory,
     maps,
     roles,
@@ -352,6 +353,21 @@ def leave_seat(http: Request, campaign: str, reader: str) -> dict:
     with neo4j_session() as session:
         return {"removed": session.execute_write(
             lambda tx: roles.unseat(tx, slug=campaign, reader=reader))}
+
+
+class InviteRequest(BaseModel):
+    campaign: str
+
+
+@router.post("/invite")
+def make_invite(http: Request, request: InviteRequest) -> dict:
+    """Offer somebody a chair. DM only -- seating is the DM's call."""
+    dm_only(http, request.campaign, "only the DM of this table can invite people to it")
+    with neo4j_session() as session:
+        code = identity.mint_invite(
+            session, slug=request.campaign, inviter=auth.reader_of(http) or "your DM"
+        )
+    return {"code": code, "url": f"/invite/{code}"}
 
 
 # ------------------------------------------------------------- sessions

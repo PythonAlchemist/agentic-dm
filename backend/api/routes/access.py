@@ -79,3 +79,28 @@ def login(body: LoginAttempt) -> dict:
         # "wrong password" hands a stranger a list of who plays here.
         raise HTTPException(status_code=401, detail="that email and password do not match")
     return {"token": token, "email": body.email.lower()}
+
+
+@router.get("/invite/{code}")
+def read_invite(code: str) -> dict:
+    """Answers before the gate, the way `/health` does."""
+    with neo4j_session() as session:
+        found = identity.read_invite(session, code=code)
+    if not found:
+        raise HTTPException(status_code=404, detail="that invitation is not open")
+    return found
+
+
+@router.post("/invite/{code}/accept")
+def accept_invite(code: str, body: Credentials) -> dict:
+    with neo4j_session() as session:
+        try:
+            token = identity.redeem_invite(
+                session, code=code, email=body.email, password=body.password
+            )
+        except identity.InviteSpent:
+            raise HTTPException(status_code=410, detail="that invitation has been used")
+        except identity.EmailTaken:
+            raise HTTPException(status_code=409, detail="that email is already registered")
+    auth.note_account_created()
+    return {"token": token, "email": body.email.lower()}

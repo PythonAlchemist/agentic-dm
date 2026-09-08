@@ -56,7 +56,17 @@ class ReaderGate:
         if scope["type"] not in ("http", "websocket") or not gated():
             await self.app(scope, receive, send)
             return
-        if scope.get("path", "") in OPEN_PATHS:
+        path = scope.get("path", "")
+        # OPEN_PATHS IS AN EXACT-MATCH SET AND CANNOT NAME `/invite/{code}` --
+        # the code is part of the path, not a fixed string, so no entry in
+        # that set could ever express it. A PREFIX CHECK ON "/invite/" IS THE
+        # NARROWEST WIDENING THAT WORKS: it is not a substring test (so
+        # "/api/foo/invite/x" is still refused) and it is anchored at the
+        # start (so "/api/invite/x" -- which starts with "/api", never
+        # "/invite" -- is still refused too). Nothing under `/api` can ever
+        # match this branch, so `ReaderGate`'s invariant that every `/api`
+        # path is gated holds exactly as before.
+        if path in OPEN_PATHS or path.startswith("/invite/"):
             await self.app(scope, receive, send)
             return
 

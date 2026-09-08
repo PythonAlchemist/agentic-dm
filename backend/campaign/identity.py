@@ -107,3 +107,58 @@ def account_count(tx) -> int:
     gate is closed; see `auth.gated`."""
     row = tx.run(COUNT).single()
     return int(row["n"]) if row else 0
+
+
+MINT_INVITE = """
+MATCH (c:Campaign {slug: $slug})
+CREATE (i:Invite {code: $code, inviter: $inviter, created: datetime(), spent: false})
+CREATE (i)-[:TO]->(c)
+RETURN i.code AS code
+"""
+
+READ_INVITE = """
+MATCH (i:Invite {code: $code, spent: false})-[:TO]->(c:Campaign)
+RETURN c.slug AS campaign, coalesce(c.name, c.slug) AS campaign_name, i.inviter AS inviter
+"""
+
+SPEND_INVITE = """
+MATCH (i:Invite {code: $code, spent: false}) SET i.spent = true RETURN i.code AS code
+"""
+
+
+class InviteSpent(ValueError):
+    """This code has already been used."""
+
+
+def mint_invite(tx, *, slug: str, inviter: str) -> str:
+    """A code for one person, for one table.
+
+    MATCH ON THE CAMPAIGN, NEVER MERGE -- the same ruling `roles.seat` makes.
+    A typo in a slug must not conjure a table that exists only because somebody
+    was invited to it.
+    """
+    code = secrets.token_urlsafe(18)
+    row = tx.run(MINT_INVITE, {"slug": slug, "code": code, "inviter": inviter}).single()
+    if not row:
+        raise ValueError(f"no campaign {slug!r} to invite anybody to")
+    return code
+
+
+def read_invite(tx, *, code: str) -> dict:
+    """What an unauthenticated stranger may learn from a code: whose game it
+    is and what it is called. NOTHING ELSE EVER GOES IN THIS DICT."""
+    row = tx.run(READ_INVITE, {"code": code}).single()
+    return dict(row) if row else {}
+
+
+def redeem_invite(tx, *, code: str, email: str, password: str) -> str:
+    """Spend the code, make the account, and seat it. Returns the token."""
+    from backend.campaign import roles
+
+    found = read_invite(tx, code=code)
+    if not found:
+        raise InviteSpent(code)
+    token = create_account(tx, email=email, password=password)
+    roles.seat(tx, slug=found["campaign"], reader=_normalise(email), role="player")
+    tx.run(SPEND_INVITE, {"code": code})
+    return token

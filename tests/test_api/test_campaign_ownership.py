@@ -31,6 +31,15 @@ ROUTES: tuple[Path, ...] = (
 #: them would refuse a reader a preview of their own material.
 READ_ONLY_POSTS = frozenset({"plan_cluster_route", "draft_expansion"})
 
+#: Either function refuses a write to a table this reader may not make it to.
+#: `guard` asks "do you own this table" and claims it for whoever writes to it
+#: first; `dm_only` asks the narrower "are you this table's DM" and claims
+#: nothing, so a route calling it is at least as strictly checked, never less.
+#: `/invite` is DM-only for a reason no mere owner-check carries -- seating
+#: people is the DM's call specifically, not whoever's table this happens to
+#: be -- so it earns its own name here rather than being folded into `guard`.
+OWNERSHIP_CHECKS = frozenset({"guard", "dm_only"})
+
 #: Writes a PLAYER is supposed to be able to make to a table they do not own.
 #:
 #: THE OWNERSHIP GUARD IS THE WRONG TOOL HERE, not a rule being skipped.
@@ -83,7 +92,7 @@ class TestEveryWriteRouteIsGuarded:
                 n.func.id for n in ast.walk(node)
                 if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
             }
-            if "guard" not in calls:
+            if not calls & OWNERSHIP_CHECKS:
                 missing.append(node.name)
         assert not missing, f"write routes with no ownership check: {missing}"
 
