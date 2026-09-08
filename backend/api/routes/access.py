@@ -1,0 +1,81 @@
+"""Getting in: registering, logging in, and taking a seat you were offered.
+
+OUTSIDE `/api`, EVERY ROUTE HERE. `ReaderGate` refuses anything under `/api`
+without a credential, and `tests/test_api/test_auth.py` enumerates the routing
+table to prove it. These four routes must answer a caller who has no
+credential yet -- that is what they are for -- so they live at the root and the
+invariant stays absolute instead of gaining an exception list.
+
+NOT ONE OF THEM RETURNS A WORD OF ANY BOOK.
+"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field, field_validator
+
+from backend.api import auth
+from backend.campaign import identity
+from backend.core.database import neo4j_session
+
+router = APIRouter(tags=["Access"])
+
+#: Long enough that scrypt is the slow part of an attack rather than the
+#: guess list. Not a composition rule: those push people toward `Passw0rd!`.
+MIN_PASSWORD = 12
+
+
+class _WithEmail(BaseModel):
+    """NOT `EmailStr`, which would pull in `email-validator` -- a new runtime
+    dependency for a login form used by one table. The check below is the part
+    that actually matters: that a typo does not become an account nobody can
+    log into."""
+
+    email: str
+
+    @field_validator("email")
+    @classmethod
+    def looks_like_an_address(cls, v: str) -> str:
+        v = v.strip()
+        if "@" not in v or v.startswith("@") or v.endswith("@"):
+            raise ValueError("that does not look like an email address")
+        return v
+
+
+class Credentials(_WithEmail):
+    """Registration only. `MIN_PASSWORD` is a rule about what a NEW password
+    may be, not about what an existing one is -- `LoginAttempt` below carries
+    no such rule, because a login checks a password against what is stored,
+    and must not 422 an account whose password predates this rule."""
+
+    password: str = Field(min_length=MIN_PASSWORD)
+
+
+class LoginAttempt(_WithEmail):
+    """No length rule: a wrong password must fail as a 401, the one message
+    for both failures, not as a 422 that gives its length away."""
+
+    password: str
+
+
+@router.post("/auth/register")
+def register(body: Credentials) -> dict:
+    with neo4j_session() as session:
+        try:
+            token = identity.create_account(session, email=body.email, password=body.password)
+        except identity.EmailTaken:
+            raise HTTPException(status_code=409, detail="that email is already registered")
+    # THE GATE CLOSES ON THE FIRST ACCOUNT, not at the next restart.
+    auth.note_account_created()
+    return {"token": token, "email": body.email.lower()}
+
+
+@router.post("/auth/login")
+def login(body: LoginAttempt) -> dict:
+    with neo4j_session() as session:
+        token = identity.authenticate(session, email=body.email, password=body.password)
+    if not token:
+        # ONE MESSAGE FOR BOTH FAILURES. Distinguishing "no such account" from
+        # "wrong password" hands a stranger a list of who plays here.
+        raise HTTPException(status_code=401, detail="that email and password do not match")
+    return {"token": token, "email": body.email.lower()}

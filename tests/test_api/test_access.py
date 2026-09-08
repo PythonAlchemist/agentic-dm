@@ -205,3 +205,44 @@ def test_gated_retries_priming_once_the_graph_recovers(monkeypatch):
     assert auth.gated()
     assert auth._PRIMED is True
     assert calls["n"] == 2
+
+
+@pytest.mark.neo4j
+def test_register_then_login_returns_usable_tokens(clean_accounts, monkeypatch):
+    monkeypatch.setattr(settings, "access_tokens", "")
+    client = TestClient(app)
+
+    made = client.post("/auth/register", json={"email": "test-h@example.com", "password": PASSWORD})
+    assert made.status_code == 200
+    token = made.json()["token"]
+    assert client.get("/api/table/books", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+
+    again = client.post("/auth/login", json={"email": "test-h@example.com", "password": PASSWORD})
+    assert again.status_code == 200
+    assert again.json()["token"] != token
+
+
+@pytest.mark.neo4j
+def test_a_taken_email_is_refused_with_409(clean_accounts):
+    client = TestClient(app)
+    client.post("/auth/register", json={"email": "test-i@example.com", "password": PASSWORD})
+    again = client.post("/auth/register", json={"email": "test-i@example.com", "password": PASSWORD})
+    assert again.status_code == 409
+
+
+@pytest.mark.neo4j
+def test_a_bad_login_is_401_and_says_nothing_about_which_half_was_wrong(clean_accounts):
+    client = TestClient(app)
+    client.post("/auth/register", json={"email": "test-j@example.com", "password": PASSWORD})
+    wrong_pw = client.post("/auth/login", json={"email": "test-j@example.com", "password": "nope"})
+    no_such = client.post("/auth/login", json={"email": "test-k@example.com", "password": PASSWORD})
+    assert wrong_pw.status_code == no_such.status_code == 401
+    # An enumeration oracle would let a stranger learn who has an account here.
+    assert wrong_pw.json()["detail"] == no_such.json()["detail"]
+
+
+def test_a_short_password_is_refused(monkeypatch):
+    monkeypatch.setattr(settings, "access_tokens", "")
+    client = TestClient(app)
+    r = client.post("/auth/register", json={"email": "test-l@example.com", "password": "short"})
+    assert r.status_code == 422

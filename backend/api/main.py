@@ -16,6 +16,7 @@ from backend.api.auth import (
     readers,
 )
 from backend.api.routes import (
+    access,
     audio,
     campaign,
     chat,
@@ -168,6 +169,9 @@ app.include_router(audio.router, prefix="/api/audio", tags=["Audio"])
 app.include_router(lab.router, prefix="/api/lab", tags=["Agent Lab"])
 app.include_router(homebrew.router, prefix="/api/homebrew", tags=["Homebrew"])
 app.include_router(table.router, prefix="/api/table", tags=["Table"])
+# NO PREFIX, ON PURPOSE -- these are the routes that answer a caller who has
+# no credential yet. See `access.py` and the `OPEN_PATHS` entries above.
+app.include_router(access.router)
 
 
 @app.get("/")

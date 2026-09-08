@@ -39,8 +39,12 @@ logger = logging.getLogger(__name__)
 #: Paths that answer before the gate. `/health` so a platform can tell whether
 #: the process is up without holding a credential, and the docs so a reader
 #: reaching the bare URL learns it is a private deployment rather than meeting
-#: a bare 401. Neither returns a word of the book.
-OPEN_PATHS = frozenset({"/health", "/", "/docs", "/openapi.json", "/redoc"})
+#: a bare 401. `/auth/register` and `/auth/login` are how a credential is
+#: acquired in the first place -- gating them would mean nobody could ever get
+#: in. Neither returns a word of the book.
+OPEN_PATHS = frozenset(
+    {"/health", "/", "/docs", "/openapi.json", "/redoc", "/auth/register", "/auth/login"}
+)
 
 
 def fingerprint(token: str) -> str:
