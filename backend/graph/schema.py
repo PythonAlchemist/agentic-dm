@@ -664,6 +664,10 @@ GRAPH_SCHEMA = {
         # `Bildrath’s Mercantile` are two nodes -- which is the point: they
         # normalize alike and a mention records which of them the book set.
         "CREATE CONSTRAINT alias_name IF NOT EXISTS FOR (a:Alias) REQUIRE a.name IS UNIQUE",
+        # `identity.create_account` MERGEs on email; under concurrency two
+        # racing MERGEs can both see no match, so the constraint -- not the
+        # MERGE -- is what actually guarantees one account per address.
+        "CREATE CONSTRAINT account_email IF NOT EXISTS FOR (a:Account) REQUIRE a.email IS UNIQUE",
     ],
     "indexes": [
         "CREATE INDEX entity_name IF NOT EXISTS FOR (e:Entity) ON (e.name)",
