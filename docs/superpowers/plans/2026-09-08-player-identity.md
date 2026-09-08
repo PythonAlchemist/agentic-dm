@@ -17,6 +17,27 @@ datastore. `auth.identify()` grows a second place to look, so `ReaderGate`,
 **Spec:** `docs/superpowers/specs/2026-09-08-player-app-design.md` — sections 3
 (identity), 6 (backend delta) and 9 (testing).
 
+> **Executed, with three corrections. This document is kept as written, not
+> back-edited, because what it got wrong is part of the record.**
+>
+> 1. **`/auth/register` was built and then deleted.** Task 4 below specifies it;
+>    the final whole-branch review found that an open registration route hands a
+>    stranger a working reader credential, and nothing downstream requires a
+>    seat. Accounts are now created only by redeeming an invite. The spec is
+>    corrected; these task bodies are not.
+> 2. **Task 4's `Credentials` model could not satisfy Task 4's own test** — a
+>    `min_length` on the login model rejects the short password the test posts
+>    with a 422 where it asserts 401. Split into `Credentials` and
+>    `LoginAttempt` during implementation.
+> 3. **Task 5's tests were justified by a false claim about CI.** They are not
+>    deselected; CI runs the whole suite against a live Neo4j, so they skipped
+>    everywhere. A disposable campaign fixture now makes them run.
+>
+> Two defects that were in the plan's own code, found during execution: the
+> account-enumeration timing oracle in `authenticate`, and the fail-open in
+> `prime_account_cache`. Both fixed. See the commit history on
+> `feat/player-identity`.
+
 ## Global Constraints
 
 - Python 3.12; ruff `line-length = 100`, `target-version = "py312"`, lint select `["E", "F", "I", "UP"]`.
