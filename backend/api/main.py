@@ -4,16 +4,19 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from backend.api import auth
 from backend.api.auth import (
     OPEN_PATHS,
     MisconfiguredTokens,
+    gated,
     identify,
     readers,
 )
-from backend.api.routes import homebrew, lab, table
+from backend.api.routes import access, homebrew, lab, table
 from backend.core.config import settings
 
 
@@ -32,16 +35,39 @@ class ReaderGate:
     `web/` opens it, so that costs nothing today. If it is ever wired up it
     needs a real handshake; the token in a query string is not the answer,
     since that puts a credential in every proxy log and referrer.
+
+    `gated` AND `identify` GO THROUGH `run_in_threadpool`, BECAUSE BOTH CAN
+    TOUCH NEO4J AND THE DRIVER IS THE BLOCKING ONE. `gated` may reprime the
+    account cache; `identify` runs a Cypher lookup for any token the
+    environment did not recognise. FastAPI already sends `def` route handlers
+    to the threadpool for exactly this reason, but ASGI middleware gets no
+    such treatment -- so calling either of these straight from this coroutine
+    stalls the WHOLE event loop, every request on the process, for the length
+    of one graph round-trip. Awaiting them here keeps the loop free without
+    changing their signatures, which other callers rely on being synchronous.
     """
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] not in ("http", "websocket") or not readers():
+        if scope["type"] not in ("http", "websocket"):
             await self.app(scope, receive, send)
             return
-        if scope.get("path", "") in OPEN_PATHS:
+        if not await run_in_threadpool(gated):
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path", "")
+        # OPEN_PATHS IS AN EXACT-MATCH SET AND CANNOT NAME `/invite/{code}` --
+        # the code is part of the path, not a fixed string, so no entry in
+        # that set could ever express it. A PREFIX CHECK ON "/invite/" IS THE
+        # NARROWEST WIDENING THAT WORKS: it is not a substring test (so
+        # "/api/foo/invite/x" is still refused) and it is anchored at the
+        # start (so "/api/invite/x" -- which starts with "/api", never
+        # "/invite" -- is still refused too). Nothing under `/api` can ever
+        # match this branch, so `ReaderGate`'s invariant that every `/api`
+        # path is gated holds exactly as before.
+        if path in OPEN_PATHS or path.startswith("/invite/"):
             await self.app(scope, receive, send)
             return
 
@@ -61,7 +87,7 @@ class ReaderGate:
                     offered = token.strip()
                 break
 
-        who = identify(offered)
+        who = await run_in_threadpool(identify, offered)
         if who:
             # THE NAME TRAVELS. `identify` returns WHO, and this used to throw
             # that away -- so the per-person-token design's whole payoff, that
@@ -109,10 +135,19 @@ async def lifespan(app: FastAPI):
     except MisconfiguredTokens as exc:
         print(f"[auth] REFUSING TO START -- {exc}")
         raise
-    if known:
-        print(f"[auth] gated -- {len(known)} reader(s): {', '.join(sorted(known.values()))}")
+    auth.prime_account_cache()
+    if known or auth.gated():
+        # THE NAMES, NOT JUST THE COUNT. "which keys are live" is the question
+        # an operator actually has -- a count of 2 reads the same whether it is
+        # alice and bob or a stale key nobody meant to leave configured -- and
+        # this line is the only place it is ever answered.
+        named = ", ".join(sorted(known.values())) or "none"
+        print(
+            f"[auth] gated -- {len(known)} env key(s): {named}; "
+            f"accounts: {auth._ACCOUNTS_EXIST}"
+        )
     else:
-        print("[auth] OPEN -- no ACCESS_TOKENS set; every endpoint answers anyone")
+        print("[auth] OPEN -- no ACCESS_TOKENS and no accounts; every endpoint answers anyone")
 
     yield
 
@@ -154,6 +189,9 @@ app.add_middleware(
 app.include_router(lab.router, prefix="/api/lab", tags=["Agent Lab"])
 app.include_router(homebrew.router, prefix="/api/homebrew", tags=["Homebrew"])
 app.include_router(table.router, prefix="/api/table", tags=["Table"])
+# NO PREFIX, ON PURPOSE -- these are the routes that answer a caller who has
+# no credential yet. See `access.py` and the `OPEN_PATHS` entries above.
+app.include_router(access.router)
 
 
 @app.get("/")

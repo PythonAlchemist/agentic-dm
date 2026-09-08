@@ -47,6 +47,7 @@ os.environ.setdefault("NEO4J_URI", "bolt://localhost:7688")
 
 import pytest  # noqa: E402
 
+from backend.api import auth  # noqa: E402
 from backend.core.config import settings  # noqa: E402
 from backend.core.database import neo4j_session  # noqa: E402
 
@@ -55,6 +56,48 @@ TEST_ID_PREFIX = "pytest:"
 #: What a database has to NOT contain for this suite to write to it. A campaign
 #: that is not a test's is somebody's game.
 _DEV_URI = "bolt://localhost:7687"
+
+
+@pytest.fixture(autouse=True)
+def _accounts_do_not_leak_between_tests(monkeypatch):
+    """Reset the account cache before EVERY test in the repository.
+
+    AT THE ROOT BECAUSE THE STATE IS PROCESS-WIDE. This lived in
+    `tests/test_api/conftest.py`, which is directory-scoped, while the globals
+    it resets belong to one imported module and outlive any directory -- so a
+    neo4j-marked test under `tests/test_api/` could set them and every test
+    collected afterwards, anywhere in the suite, inherited a closed gate. CI
+    runs the whole suite in one process against a real Neo4j, which is exactly
+    the arrangement that makes that reachable.
+
+    `auth._ACCOUNTS_EXIST` IS A MODULE GLOBAL, SET BY ANY TEST THAT CREATES AN
+    ACCOUNT -- and once set, it stays set for the rest of the pytest process,
+    not just the test that set it. Without this, `test_access.py`'s account
+    tests running before `test_auth.py`'s `open_` fixture would leave the gate
+    closed, and `test_no_tokens_means_no_gate` -- the tripwire proving every
+    `/api` route refuses an anonymous caller when nothing is configured --
+    would fail depending on run order alone. A flaky security tripwire is
+    worse than the bug it exists to catch.
+
+    `_PRIMED` IS RESET ALONGSIDE IT, AND FOR THE SAME REASON. `gated()` reprimes
+    itself from the graph whenever `_PRIMED` is `False`, which is exactly what
+    lets a boot race against Neo4j heal once the graph answers -- but it means
+    an unprimed flag left over from a previous test would make THIS test's
+    `gated()` call perform a real read against the test database and overwrite
+    whatever `_ACCOUNTS_EXIST` this test just set, independent of run order.
+    Pinning `_PRIMED` to `True` here says "the cache is already known good" so
+    tests that set `_ACCOUNTS_EXIST` by hand are trusted rather than raced by
+    a live query. A test of the priming/retry behaviour itself overrides this
+    back to `False` on purpose -- see `tests/test_api/test_access.py`.
+
+    `_PRIME_FAILED` TOO, because it is the flag that FAILS CLOSED: left `True`
+    by a test that faked an outage, every later test's `gated()` would answer
+    `True` regardless of what that test configured, and the whole suite would
+    401 for a reason nothing in it mentions.
+    """
+    monkeypatch.setattr(auth, "_ACCOUNTS_EXIST", False)
+    monkeypatch.setattr(auth, "_PRIMED", True)
+    monkeypatch.setattr(auth, "_PRIME_FAILED", False)
 
 
 @pytest.fixture(scope="session", autouse=True)

@@ -25,13 +25,14 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from backend.api import auth
 from backend import player
 from backend.api.routes.homebrew import dm_only, guard
 from backend.campaign import (
     assets,
+    identity,
     inventory,
     maps,
     roles,
@@ -352,6 +353,29 @@ def leave_seat(http: Request, campaign: str, reader: str) -> dict:
     with neo4j_session() as session:
         return {"removed": session.execute_write(
             lambda tx: roles.unseat(tx, slug=campaign, reader=reader))}
+
+
+class InviteRequest(BaseModel):
+    #: `min_length=1`, AND IT IS NOT COSMETIC. `{"campaign": ""}` used to 500:
+    #: `dm_only` RETURNS EARLY ON A FALSY CAMPAIGN -- so an empty slug skips
+    #: authorisation entirely -- and then `mint_invite` found no `:Campaign` to
+    #: MATCH and raised a bare `ValueError` out of the handler. Harmless on
+    #: this route, since there is nothing to authorise against and nothing gets
+    #: minted; a landmine on the next one, where the early return would be a
+    #: silent way past the DM check rather than a 500. Refused at the schema so
+    #: neither half is ever reached.
+    campaign: str = Field(min_length=1)
+
+
+@router.post("/invite")
+def make_invite(http: Request, request: InviteRequest) -> dict:
+    """Offer somebody a chair. DM only -- seating is the DM's call."""
+    dm_only(http, request.campaign, "only the DM of this table can invite people to it")
+    with neo4j_session() as session:
+        code = identity.mint_invite(
+            session, slug=request.campaign, inviter=auth.reader_of(http) or "your DM"
+        )
+    return {"code": code, "url": f"/invite/{code}"}
 
 
 # ------------------------------------------------------------- sessions

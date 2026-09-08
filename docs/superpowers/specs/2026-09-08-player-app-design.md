@@ -76,8 +76,18 @@ makes the current token both a licence check and an identity, and bad at one of
 them.
 
 **The account** is new. `:Account {email, pw_hash, token_fp}` nodes in the graph
-— no second datastore. `POST /api/auth/register` and `/login` issue a bearer
-token of the existing shape and store its fingerprint on the account.
+— no second datastore. `POST /auth/login` issues a bearer token of the existing
+shape and stores its fingerprint on the account. **There is no self-service
+registration route**; accounts are created only by redeeming an invite (below).
+
+A `/auth/register` open to anyone was implemented and then removed during the
+identity build, and the reason is worth keeping: it made "identified" mean *can
+POST JSON* rather than *holds a credential the DM issued*, and nothing
+downstream requires a seat — `backend/api/routes/campaign.py`'s `list_entities`,
+`search_graph` and `get_full_graph` take no `Request` and check nothing at all.
+A stranger could register and read raw canon. **Any future route that mints a
+credential must either require an invite or require a seat before that
+credential counts.**
 
 **`auth.identify()` grows a second place to look** and nothing else changes:
 
@@ -112,7 +122,7 @@ strict licence check stays on DM keys, where it belongs.
 | `POST /api/table/invite` | DM only | a code and a URL |
 | `GET /invite/{code}` | **open, outside `/api`** | campaign name, inviter name — *nothing else* |
 | `POST /invite/{code}/accept` | open, consumes the code | creates the account, seats as `player`, returns a token |
-| `POST /auth/register`, `POST /auth/login` | open, outside `/api` | a token |
+| `POST /auth/login` | open, outside `/api` | a token |
 
 The middle rows are the load-bearing ones. They answer *before* the reader gate,
 the way `/health` does, so an invited stranger holding no credential can be told

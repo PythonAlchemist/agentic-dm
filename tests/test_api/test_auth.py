@@ -37,6 +37,20 @@ def open_(monkeypatch):
     """No tokens configured -- local development, and the test suite's own
     default. Every other test in the repo depends on this staying open."""
     monkeypatch.setattr(settings, "access_tokens", "")
+    # STATED HERE TOO, NOT LEFT TO THE AUTOUSE FIXTURE ALONE. `_ACCOUNTS_EXIST`
+    # is a module global that any neo4j test registering an account sets for
+    # the rest of the pytest process; `tests/test_api/conftest.py` resets it
+    # before every test in this directory, but this file is the tripwire
+    # asserting every `/api` route refuses an anonymous caller, and its own
+    # precondition -- open means open, on BOTH kinds of credential -- should
+    # not depend on a fixture defined somewhere else to be true.
+    monkeypatch.setattr(auth, "_ACCOUNTS_EXIST", False)
+    # `_PRIMED` PINNED ALONGSIDE IT. `gated()` reprimes from the graph whenever
+    # `_PRIMED` is `False`, which would make this fixture's "no accounts"
+    # claim a live query against the test database rather than the fact
+    # this file asserts -- and, worse, one that could overwrite the line
+    # above with whatever that database happens to hold.
+    monkeypatch.setattr(auth, "_PRIMED", True)
     return TestClient(app)
 
 
@@ -139,6 +153,34 @@ class TestTheGateLetsTheRightPeopleThrough:
         )
         assert response.status_code == 401
         assert "access-control-allow-origin" in response.headers
+
+
+class TestInvitePathIsOpenButApiIsNot:
+    """`OPEN_PATHS` is an exact-match set and cannot name `/invite/{code}` --
+    the code is part of the path -- so the gate widens with a prefix check
+    instead. This is the test that the widening is narrow: an invite path
+    answers with no credential, and an `/api` path on that SAME gated
+    deployment still does not."""
+
+    def test_an_invite_path_needs_no_credential(self, gated):
+        # No book text lives behind this path either way -- a 404 for an
+        # unknown code is still "reached the route," which is the point.
+        response = gated.get("/invite/not-a-real-code")
+        assert response.status_code != 401
+
+    def test_an_api_path_is_still_refused_on_the_same_deployment(self, gated):
+        assert gated.get("/api/table/books").status_code == 401
+
+    def test_the_invite_namespace_holds_exactly_two_routes(self):
+        """The companion to `api_paths` above, for the namespace this task
+        widened the gate for. `access.router` mounts at the app root, so any
+        future handler there whose path starts `/invite/` is ANONYMOUS THE
+        INSTANT IT IS WRITTEN, with nothing failing to say so -- `/api` has
+        `TestEveryApiRouteIsGated` for exactly this reason; this is what
+        makes a third, unintended open route here a red test instead of a
+        silent one."""
+        paths = {p for p in app.openapi().get("paths", {}) if p.startswith("/invite/")}
+        assert paths == {"/invite/{code}", "/invite/{code}/accept"}
 
 
 class TestOpenWhenNothingIsConfigured:
