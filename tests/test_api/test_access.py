@@ -1,9 +1,12 @@
 """Accounts, invites, and the gate they sit behind."""
 
 import pytest
+from fastapi.testclient import TestClient
 
 from backend.api import accounts, auth
+from backend.api.main import app
 from backend.campaign import identity
+from backend.core.config import settings
 from backend.core.database import neo4j_session
 
 EMAIL = "clytemnestra@example.com"
@@ -91,3 +94,36 @@ def test_logging_in_again_replaces_the_old_token(clean_accounts):
         assert identity.who_holds(session, token_fp=auth.fingerprint(first)) == ""
         holder = identity.who_holds(session, token_fp=auth.fingerprint(second))
         assert holder == "test-e@example.com"
+
+
+@pytest.mark.neo4j
+def test_an_account_alone_closes_the_gate(clean_accounts, monkeypatch):
+    # The failure this prevents: accounts configured, ACCESS_TOKENS unset, and
+    # every route answering anyone because readers() is empty.
+    monkeypatch.setattr(settings, "access_tokens", "")
+    with neo4j_session() as session:
+        identity.create_account(session, email="test-f@example.com", password=PASSWORD)
+    auth.note_account_created()
+    assert auth.gated()
+
+    client = TestClient(app)
+    assert client.get("/api/table/books").status_code == 401
+
+
+@pytest.mark.neo4j
+def test_an_account_token_is_accepted_like_a_dm_key(clean_accounts, monkeypatch):
+    monkeypatch.setattr(settings, "access_tokens", "")
+    with neo4j_session() as session:
+        token = identity.create_account(session, email="test-g@example.com", password=PASSWORD)
+    auth.note_account_created()
+
+    client = TestClient(app)
+    ok = client.get("/api/table/books", headers={"Authorization": f"Bearer {token}"})
+    assert ok.status_code == 200
+
+
+def test_with_neither_kind_configured_the_gate_stays_open(monkeypatch):
+    # Local development and the rest of the suite depend on this.
+    monkeypatch.setattr(settings, "access_tokens", "")
+    monkeypatch.setattr(auth, "_ACCOUNTS_EXIST", False)
+    assert not auth.gated()

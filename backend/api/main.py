@@ -7,9 +7,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from backend.api import auth
 from backend.api.auth import (
     OPEN_PATHS,
     MisconfiguredTokens,
+    gated,
     identify,
     readers,
 )
@@ -50,7 +52,7 @@ class ReaderGate:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] not in ("http", "websocket") or not readers():
+        if scope["type"] not in ("http", "websocket") or not gated():
             await self.app(scope, receive, send)
             return
         if scope.get("path", "") in OPEN_PATHS:
@@ -116,10 +118,11 @@ async def lifespan(app: FastAPI):
     except MisconfiguredTokens as exc:
         print(f"[auth] REFUSING TO START -- {exc}")
         raise
-    if known:
-        print(f"[auth] gated -- {len(known)} reader(s): {', '.join(sorted(known.values()))}")
+    auth.prime_account_cache()
+    if known or auth.gated():
+        print(f"[auth] gated -- {len(known)} env key(s), accounts: {auth._ACCOUNTS_EXIST}")
     else:
-        print("[auth] OPEN -- no ACCESS_TOKENS set; every endpoint answers anyone")
+        print("[auth] OPEN -- no ACCESS_TOKENS and no accounts; every endpoint answers anyone")
 
     yield
 

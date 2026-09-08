@@ -38,6 +38,14 @@ def open_(monkeypatch):
     """No tokens configured -- local development, and the test suite's own
     default. Every other test in the repo depends on this staying open."""
     monkeypatch.setattr(settings, "access_tokens", "")
+    # STATED HERE TOO, NOT LEFT TO THE AUTOUSE FIXTURE ALONE. `_ACCOUNTS_EXIST`
+    # is a module global that any neo4j test registering an account sets for
+    # the rest of the pytest process; `tests/test_api/conftest.py` resets it
+    # before every test in this directory, but this file is the tripwire
+    # asserting every `/api` route refuses an anonymous caller, and its own
+    # precondition -- open means open, on BOTH kinds of credential -- should
+    # not depend on a fixture defined somewhere else to be true.
+    monkeypatch.setattr(auth, "_ACCOUNTS_EXIST", False)
     return TestClient(app)
 
 

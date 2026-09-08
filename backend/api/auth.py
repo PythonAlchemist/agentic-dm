@@ -98,10 +98,9 @@ def readers() -> dict[str, str]:
 def identify(token: str) -> str:
     """Whose token this is, or `""`.
 
-    COMPARED IN CONSTANT TIME against every entry rather than by dict lookup.
-    A hash comparison that returns early leaks how much of a guess was right,
-    and the list is a handful of people, so the cost of checking all of them is
-    nothing.
+    TWO KINDS, CHECKED CHEAPEST FIRST. A DM's key is a constant-time compare
+    against a handful of environment entries; an account token costs a graph
+    lookup, so it is only reached when the environment has already said no.
     """
     if not token:
         return ""
@@ -110,7 +109,56 @@ def identify(token: str) -> str:
     for digest, name in readers().items():
         if hmac.compare_digest(offered, digest):
             who = name
-    return who
+    if who:
+        return who
+    if not _ACCOUNTS_EXIST:
+        return ""
+    from backend.campaign import identity
+    from backend.core.database import read_only_session
+
+    with read_only_session() as session:
+        return identity.who_holds(session, token_fp=offered)
+
+
+#: Whether any :Account exists. A CACHE, and deliberately so: `gated()` runs on
+#: every request through `ReaderGate`, and a graph round-trip per request to
+#: answer a question whose answer changes about twice a year is a bad trade.
+#: Primed at startup and set when an account is created; a deployment that adds
+#: its first account out-of-band stays open until the next restart, which is
+#: why registration goes through `note_account_created`.
+_ACCOUNTS_EXIST = False
+
+
+def note_account_created() -> None:
+    """Called after a successful registration, so the gate closes at once."""
+    global _ACCOUNTS_EXIST
+    _ACCOUNTS_EXIST = True
+
+
+def prime_account_cache() -> None:
+    """Read once at startup. Failure to reach the graph leaves the flag alone
+    rather than opening the gate."""
+    global _ACCOUNTS_EXIST
+    try:
+        from backend.campaign import identity
+        from backend.core.database import read_only_session
+
+        with read_only_session() as session:
+            _ACCOUNTS_EXIST = identity.account_count(session) > 0
+    except Exception:
+        pass
+
+
+def gated() -> bool:
+    """Whether this deployment refuses anonymous callers.
+
+    EITHER CREDENTIAL KIND CLOSES IT. The open-when-unset rule was written when
+    a DM's key was the only key, and its argument -- a deployment with no
+    tokens is one nobody can reach, because the frontend has none to send --
+    stops being true the moment a person can register. Accounts alone must
+    close the gate, or adding logins would open the books.
+    """
+    return bool(readers()) or _ACCOUNTS_EXIST
 
 
 def reader_of(request) -> str:
