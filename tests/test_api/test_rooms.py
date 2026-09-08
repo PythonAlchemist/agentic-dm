@@ -50,12 +50,25 @@ def table():
         # a fixture that cleans up. `MINTED_ENTITY_IDS` closes that gap by
         # naming exactly what to delete, instead of a prefix wide enough to
         # reach nodes this file never created.
+        #
+        # `sess` IS SCOPED THROUGH `HAS_SESSION`, NOT LISTED BY ID. A session's
+        # id embeds a number `sessions.open_session` assigns from what already
+        # exists (`NEXT_NUMBER`), so this file cannot know it ahead of time the
+        # way it can name a hand-picked entity id. Reaching it by campaign
+        # relationship instead means it dies with the campaign even though the
+        # id was never enumerable -- and it must die: `DETACH DELETE c` alone
+        # removes the `HAS_SESSION` edge but leaves the `:Session` node
+        # itself, so the next test's `MERGE (s:Session {id:$id})` in
+        # `sessions.OPEN` would rematch that stale node -- carrying whatever
+        # `closed_at` the previous test left on it -- instead of creating a
+        # fresh one.
         s.run(
             "MATCH (c:Campaign {slug:$slug}) "
             "OPTIONAL MATCH (c)-[:REVEALED]->(t) "
             "OPTIONAL MATCH (p:Player {campaign:$slug}) "
+            "OPTIONAL MATCH (c)-[:HAS_SESSION]->(sess:Session) "
             "OPTIONAL MATCH (orphan:Entity) WHERE orphan.id IN $ids "
-            "DETACH DELETE c, t, p, orphan",
+            "DETACH DELETE c, t, p, sess, orphan",
             {"slug": SLUG, "ids": MINTED_ENTITY_IDS},
         )
 
@@ -237,3 +250,32 @@ def test_a_player_may_not_move_an_item_the_party_no_longer_holds(table, monkeypa
         json={"campaign": SLUG, "item": "wheel-lock key", "holder": "kira"},
     )
     assert got.status_code == 403
+
+
+@pytest.mark.neo4j
+def test_a_new_session_is_open_and_closing_it_is_a_fact_the_dm_asserts(table):
+    from backend.campaign import sessions as sess
+
+    with neo4j_session() as s:
+        made = s.execute_write(lambda tx: sess.open_session(
+            tx, slug=SLUG, title="The Sea Battle"))
+        sid = made["id"]
+        rows = s.execute_read(lambda tx: sess.sessions(tx, slug=SLUG))
+        assert [r["open"] for r in rows if r["id"] == sid] == [True]
+
+        closed = s.execute_write(lambda tx: sess.close_session(tx, slug=SLUG, session=sid))
+        assert closed == 1
+        rows = s.execute_read(lambda tx: sess.sessions(tx, slug=SLUG))
+        assert [r["open"] for r in rows if r["id"] == sid] == [False]
+
+
+@pytest.mark.neo4j
+def test_closing_a_session_twice_is_not_an_error(table):
+    # A DM tapping the button twice must not see a failure.
+    from backend.campaign import sessions as sess
+
+    with neo4j_session() as s:
+        made = s.execute_write(lambda tx: sess.open_session(tx, slug=SLUG, title="Twice"))
+        s.execute_write(lambda tx: sess.close_session(tx, slug=SLUG, session=made["id"]))
+        again = s.execute_write(lambda tx: sess.close_session(tx, slug=SLUG, session=made["id"]))
+    assert again == 0

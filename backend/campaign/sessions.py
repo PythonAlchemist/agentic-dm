@@ -56,8 +56,23 @@ OPTIONAL MATCH (s)-[:PLANNED]->(p:Section)
 OPTIONAL MATCH (s)-[:COVERED]->(c:Section)
 RETURN s.id AS id, s.number AS number, s.title AS title,
        s.status AS status, s.held_on AS held_on,
-       count(DISTINCT p) AS planned, count(DISTINCT c) AS covered
+       count(DISTINCT p) AS planned, count(DISTINCT c) AS covered,
+       s.closed_at IS NULL AS open
 ORDER BY s.number DESC
+"""
+
+#: A DM tapping the close button twice must not see a failure -- so the
+#: `WHERE s.closed_at IS NULL` clause is what makes the second tap a no-op
+#: instead of moving the timestamp, and why it returns 0 rather than 1.
+#:
+#: MATCHED THE SAME WAY `PLAN`/`COVER`/`UNPLAN` ARE, on `{id, campaign}`
+#: rather than by walking `HAS_SESSION` from the campaign node: it is the
+#: existing idiom in this file, and it is one hop cheaper.
+CLOSE = """
+MATCH (s:Session {id:$id, campaign:$slug})
+WHERE s.closed_at IS NULL
+SET s.closed_at = datetime()
+RETURN count(s) AS n
 """
 
 PLAN = """
@@ -133,6 +148,18 @@ def current(tx, *, slug: str) -> str:
 def sessions(tx, *, slug: str) -> list[dict]:
     """Every session, newest first, with how much was meant and reached."""
     return [dict(r) for r in tx.run(LIST, {"slug": slug})]
+
+
+def close_session(tx, *, slug: str, session: str) -> int:
+    """The DM says the night is over.
+
+    A FACT ASSERTED, NEVER INFERRED. "Are we playing now" could be guessed
+    from a timestamp, and the guess would be wrong every time a session ran
+    long or a DM forgot to start one. A wrong answer here strands players in
+    a room that says the table is live when everyone has gone home.
+    """
+    row = tx.run(CLOSE, {"slug": slug, "id": session}).single()
+    return int(row["n"]) if row else 0
 
 
 def plan(tx, *, slug: str, session: str, section: str, rank: int = 0) -> int:

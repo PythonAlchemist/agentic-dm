@@ -425,6 +425,21 @@ def open_session(http: Request, request: OpenSessionRequest) -> dict:
         raise HTTPException(status_code=404, detail=str(bad)) from bad
 
 
+class CloseSessionRequest(BaseModel):
+    campaign: str = Field(min_length=1)
+    session: str = Field(min_length=1)
+
+
+@router.post("/session/close")
+def close_session(http: Request, request: CloseSessionRequest) -> dict:
+    """End the night. The DM's call, like opening it."""
+    guard(http, request.campaign)
+    with neo4j_session() as session:
+        n = session.execute_write(lambda tx: sessions.close_session(
+            tx, slug=request.campaign, session=request.session))
+    return {"closed": n}
+
+
 @router.post("/session/plan")
 def plan_scene(http: Request, request: SceneRequest) -> dict:
     guard(http, request.campaign)
