@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -47,13 +48,26 @@ class ReaderGate:
     `web/` opens it, so that costs nothing today. If it is ever wired up it
     needs a real handshake; the token in a query string is not the answer,
     since that puts a credential in every proxy log and referrer.
+
+    `gated` AND `identify` GO THROUGH `run_in_threadpool`, BECAUSE BOTH CAN
+    TOUCH NEO4J AND THE DRIVER IS THE BLOCKING ONE. `gated` may reprime the
+    account cache; `identify` runs a Cypher lookup for any token the
+    environment did not recognise. FastAPI already sends `def` route handlers
+    to the threadpool for exactly this reason, but ASGI middleware gets no
+    such treatment -- so calling either of these straight from this coroutine
+    stalls the WHOLE event loop, every request on the process, for the length
+    of one graph round-trip. Awaiting them here keeps the loop free without
+    changing their signatures, which other callers rely on being synchronous.
     """
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] not in ("http", "websocket") or not gated():
+        if scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+        if not await run_in_threadpool(gated):
             await self.app(scope, receive, send)
             return
         path = scope.get("path", "")
@@ -86,7 +100,7 @@ class ReaderGate:
                     offered = token.strip()
                 break
 
-        who = identify(offered)
+        who = await run_in_threadpool(identify, offered)
         if who:
             # THE NAME TRAVELS. `identify` returns WHO, and this used to throw
             # that away -- so the per-person-token design's whole payoff, that
@@ -131,7 +145,15 @@ async def lifespan(app: FastAPI):
         raise
     auth.prime_account_cache()
     if known or auth.gated():
-        print(f"[auth] gated -- {len(known)} env key(s), accounts: {auth._ACCOUNTS_EXIST}")
+        # THE NAMES, NOT JUST THE COUNT. "which keys are live" is the question
+        # an operator actually has -- a count of 2 reads the same whether it is
+        # alice and bob or a stale key nobody meant to leave configured -- and
+        # this line is the only place it is ever answered.
+        named = ", ".join(sorted(known.values())) or "none"
+        print(
+            f"[auth] gated -- {len(known)} env key(s): {named}; "
+            f"accounts: {auth._ACCOUNTS_EXIST}"
+        )
     else:
         print("[auth] OPEN -- no ACCESS_TOKENS and no accounts; every endpoint answers anyone")
 

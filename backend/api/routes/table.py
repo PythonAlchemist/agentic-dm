@@ -25,7 +25,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from backend.api import auth
 from backend import player
@@ -356,7 +356,15 @@ def leave_seat(http: Request, campaign: str, reader: str) -> dict:
 
 
 class InviteRequest(BaseModel):
-    campaign: str
+    #: `min_length=1`, AND IT IS NOT COSMETIC. `{"campaign": ""}` used to 500:
+    #: `dm_only` RETURNS EARLY ON A FALSY CAMPAIGN -- so an empty slug skips
+    #: authorisation entirely -- and then `mint_invite` found no `:Campaign` to
+    #: MATCH and raised a bare `ValueError` out of the handler. Harmless on
+    #: this route, since there is nothing to authorise against and nothing gets
+    #: minted; a landmine on the next one, where the early return would be a
+    #: silent way past the DM check rather than a 500. Refused at the schema so
+    #: neither half is ever reached.
+    campaign: str = Field(min_length=1)
 
 
 @router.post("/invite")

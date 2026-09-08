@@ -49,7 +49,16 @@ def _normalise(email: str) -> str:
 
 
 def create_account(tx, *, email: str, password: str) -> str:
-    """Register, and return the one plaintext token this ever produces."""
+    """Register, and return the one plaintext token this ever produces.
+
+    THE HASH AND THE MINT HAPPEN BEFORE THE EXISTENCE CHECK, ON PURPOSE. It
+    looks like waste -- why pay scrypt's ~50ms and burn a token for an address
+    that turns out to be taken? -- and checking first would put the enumeration
+    oracle back that `_DUMMY_HASH` was written to close. A taken address would
+    then answer in microseconds and a free one in ~50ms, so a stranger could
+    read off who plays here by timing alone, whatever the response body says.
+    Every call pays the same price. Do not "optimise" this.
+    """
     email = _normalise(email)
     if not email or not password:
         raise ValueError("an account needs an email and a password")

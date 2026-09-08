@@ -39,12 +39,19 @@ logger = logging.getLogger(__name__)
 #: Paths that answer before the gate. `/health` so a platform can tell whether
 #: the process is up without holding a credential, and the docs so a reader
 #: reaching the bare URL learns it is a private deployment rather than meeting
-#: a bare 401. `/auth/register` and `/auth/login` are how a credential is
-#: acquired in the first place -- gating them would mean nobody could ever get
-#: in. Neither returns a word of the book.
-OPEN_PATHS = frozenset(
-    {"/health", "/", "/docs", "/openapi.json", "/redoc", "/auth/register", "/auth/login"}
-)
+#: a bare 401. `/auth/login` is how a RETURNING player gets a working token
+#: back -- gating it would mean a person who already has an account could
+#: never sign in again. It returns no word of the book.
+#:
+#: THERE IS NO `/auth/register` HERE, AND THERE MUST NOT BE. An open
+#: registration route is a self-service reader credential: a stranger POSTs
+#: JSON, gets a `tbl-` token, `note_account_created` closes the gate behind
+#: them, `identify` then honours the token they just minted, and `ReaderGate`
+#: waves the request through to routes that hand back the prose of two
+#: published books. An account is created in exactly one place --
+#: `POST /invite/{code}/accept` -- which requires a code the DM issued by
+#: hand and always seats the person it creates.
+OPEN_PATHS = frozenset({"/health", "/", "/docs", "/openapi.json", "/redoc", "/auth/login"})
 
 
 def fingerprint(token: str) -> str:
@@ -109,6 +116,22 @@ def identify(token: str) -> str:
     TWO KINDS, CHECKED CHEAPEST FIRST. A DM's key is a constant-time compare
     against a handful of environment entries; an account token costs a graph
     lookup, so it is only reached when the environment has already said no.
+
+    NO `_ACCOUNTS_EXIST` SHORT-CIRCUIT. It used to skip the lookup when the
+    cache said there were no accounts, and the cache is `False` both when
+    there genuinely are none AND when priming never succeeded -- so a boot
+    that raced Neo4j left every account token unrecognised for the life of the
+    process, and every player 401'd until somebody restarted the container.
+    The saving was never real either: this line is only reached AFTER the
+    environment compare has already said no, i.e. on a request that would
+    otherwise be refused anyway.
+
+    A GRAPH FAILURE IS A REFUSAL, NOT A 500. Returning `""` here means "this
+    token is not one of ours", which is the fail-closed answer and the one the
+    caller already knows how to render as a 401. The alternative -- letting
+    the driver's exception out of a security check -- turns a database blip
+    into a stack trace on every request, and tells a stranger more about the
+    deployment than a 401 does.
     """
     if not token:
         return ""
@@ -119,13 +142,15 @@ def identify(token: str) -> str:
             who = name
     if who:
         return who
-    if not _ACCOUNTS_EXIST:
-        return ""
     from backend.campaign import identity
     from backend.core.database import read_only_session
 
-    with read_only_session() as session:
-        return identity.who_holds(session, token_fp=offered)
+    try:
+        with read_only_session() as session:
+            return identity.who_holds(session, token_fp=offered)
+    except Exception:
+        logger.exception("could not check an account token against the graph; refusing it")
+        return ""
 
 
 #: Whether any :Account exists. A CACHE, and deliberately so: `gated()` runs on
@@ -133,7 +158,7 @@ def identify(token: str) -> str:
 #: answer a question whose answer changes about twice a year is a bad trade.
 #: Primed at startup and set when an account is created; a deployment that adds
 #: its first account out-of-band stays open until the next restart, which is
-#: why registration goes through `note_account_created`.
+#: why accepting an invite goes through `note_account_created`.
 _ACCOUNTS_EXIST = False
 
 #: Whether `_ACCOUNTS_EXIST` has ever been read from the graph successfully.
@@ -145,6 +170,27 @@ _ACCOUNTS_EXIST = False
 #: accounts-only deployment that lost that race came up wide open and stayed
 #: that way, silently, for the rest of its life.
 _PRIMED = False
+
+#: Whether the LAST priming attempt raised. THIS IS THE THIRD STATE, and the
+#: distinction it draws is the whole point: UNKNOWN-AFTER-ASKING IS NOT THE
+#: SAME AS NEVER-ASKED, AND FOR TWO PUBLISHED BOOKS THE FIRST FAILS CLOSED.
+#:
+#: Never attempted (`_PRIMED` false, this false) is a deployment that has not
+#: been asked the question -- local development, and the test suite, where
+#: `TestClient` never runs `lifespan` -- and it stays OPEN, which is what keeps
+#: a laptop with no database usable.
+#:
+#: Attempted and failed (`_PRIMED` false, this true) is a deployment that DID
+#: ask and could not find out, and it is CLOSED. The earlier ruling here was
+#: that a graph which is down cannot serve book prose anyway, so exposure only
+#: begins when it recovers -- which is exactly when the retry heals it. That is
+#: wrong by up to `_PRIME_RETRY_SECONDS`: the retry fires on a timer, not at
+#: the instant of recovery, so there is a window in which the graph is up,
+#: `gated()` still says `False`, and `player.audience` maps the resulting empty
+#: reader to the DM view -- the widest one there is.
+#:
+#: Attempted and succeeded (`_PRIMED` true) uses the real answer.
+_PRIME_FAILED = False
 
 #: `time.monotonic()` at the last priming attempt, successful or not.
 #: MONOTONIC, NOT WALL CLOCK -- an NTP correction or a DST change moving the
@@ -163,7 +209,12 @@ _PRIME_RETRY_SECONDS = 5.0
 
 
 def note_account_created() -> None:
-    """Called after a successful registration, so the gate closes at once."""
+    """Called after an account is created, so the gate closes at once.
+
+    `POST /invite/{code}/accept` is the ONLY caller, because it is the only
+    thing that makes an account -- see `OPEN_PATHS` for why there is no
+    self-service registration route to call it too.
+    """
     global _ACCOUNTS_EXIST
     _ACCOUNTS_EXIST = True
 
@@ -180,16 +231,18 @@ def prime_account_cache() -> None:
     race against Neo4j closes the moment the graph answers rather than for
     the rest of the process's life.
 
-    A GRAPH-DOWN DEPLOYMENT CANNOT SERVE BOOK TEXT EITHER WAY -- every `/api`
-    route that would needs the same graph this does -- so what this closes is
-    not "exposure while Neo4j is down," it is "exposure for however long after
-    Neo4j comes back nobody happened to retry."
+    A FAILED ATTEMPT IS RECORDED AND FAILS CLOSED -- see `_PRIME_FAILED`. The
+    earlier argument for leaving the gate open through an outage was that a
+    graph which is down cannot serve book text either way, since every `/api`
+    route that would needs this same graph. That is true DURING the outage and
+    false for up to `_PRIME_RETRY_SECONDS` after it ends, which is the window
+    this fills.
 
     THE EXCEPTION IS LOGGED, NOT SWALLOWED. The only signal an operator used
     to get was a startup line reading `accounts: False`, which says "no
     accounts" when what actually happened is "could not tell."
     """
-    global _ACCOUNTS_EXIST, _PRIMED
+    global _ACCOUNTS_EXIST, _PRIMED, _PRIME_FAILED
     try:
         from backend.campaign import identity
         from backend.core.database import read_only_session
@@ -197,7 +250,11 @@ def prime_account_cache() -> None:
         with read_only_session() as session:
             _ACCOUNTS_EXIST = identity.account_count(session) > 0
         _PRIMED = True
+        _PRIME_FAILED = False
     except Exception:
+        # RECORDED, NOT JUST LOGGED. `gated()` reads this to tell an
+        # unanswerable question from one nobody asked -- see `_PRIME_FAILED`.
+        _PRIME_FAILED = True
         logger.exception("could not read the account count from the graph; will retry")
 
 
@@ -210,21 +267,33 @@ def gated() -> bool:
     stops being true the moment a person can register. Accounts alone must
     close the gate, or adding logins would open the books.
 
-    CHEAPEST CHECK FIRST, THEN A RATE-LIMITED RETRY OF THE EXPENSIVE ONE. The
-    environment compare is free; the account flag might not be known yet, so
-    when it isn't this reprimes -- at most once every `_PRIME_RETRY_SECONDS`,
-    since `gated()` runs on every request under `ReaderGate` and a graph
-    round-trip on every single one of them is not a price a security check
-    should charge the whole API.
+    THE RETRY RUNS BEFORE THE ENVIRONMENT CHECK, NOT AFTER IT. It used to sit
+    below `if readers(): return True`, which made it unreachable on precisely
+    the deployment this branch exists for: a HYBRID one, with `ACCESS_TOKENS`
+    set AND accounts in use. There `readers()` is always truthy, so the retry
+    never ran, a boot that raced Neo4j left `_PRIMED` false forever, and every
+    account token was refused until somebody restarted the container. The
+    early return still short-circuits the ANSWER; it must not short-circuit
+    the repair.
+
+    A RATE-LIMITED RETRY OF THE EXPENSIVE CHECK. `gated()` runs on every
+    request under `ReaderGate`, so an unprimed cache reprimes at most once
+    every `_PRIME_RETRY_SECONDS` -- a graph round-trip on every single request
+    is not a price a security check should charge the whole API.
+
+    THREE STATES, NOT TWO -- see `_PRIME_FAILED`. Never asked is open; asked
+    and unanswered is closed; asked and answered uses the answer.
     """
     global _LAST_PRIME_ATTEMPT
-    if readers():
-        return True
     if not _PRIMED:
         now = time.monotonic()
         if now - _LAST_PRIME_ATTEMPT >= _PRIME_RETRY_SECONDS:
             _LAST_PRIME_ATTEMPT = now
             prime_account_cache()
+    if readers():
+        return True
+    if _PRIME_FAILED:
+        return True
     return _ACCOUNTS_EXIST
 
 

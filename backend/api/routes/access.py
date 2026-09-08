@@ -1,12 +1,20 @@
-"""Getting in: registering, logging in, and taking a seat you were offered.
+"""Getting in: signing in, and taking a seat you were offered.
 
 OUTSIDE `/api`, EVERY ROUTE HERE. `ReaderGate` refuses anything under `/api`
 without a credential, and `tests/test_api/test_auth.py` enumerates the routing
-table to prove it. These four routes must answer a caller who has no
+table to prove it. These three routes must answer a caller who has no
 credential yet -- that is what they are for -- so they live at the root and the
 invariant stays absolute instead of gaining an exception list.
 
 NOT ONE OF THEM RETURNS A WORD OF ANY BOOK.
+
+THERE IS NO REGISTRATION ROUTE, AND ITS ABSENCE IS THE DESIGN. An account is
+created in exactly one place: `POST /invite/{code}/accept`, which needs a code
+the DM minted by hand and which always seats the person it creates. A
+`/auth/register` sitting open beside these was a self-service reader
+credential -- POST some JSON, receive a `tbl-` token, and `ReaderGate` hands
+you the prose of two published books -- and the product never called it: the
+landing page offers a stranger sign-in and an invite link, nothing else.
 """
 
 from __future__ import annotations
@@ -43,10 +51,11 @@ class _WithEmail(BaseModel):
 
 
 class Credentials(_WithEmail):
-    """Registration only. `MIN_PASSWORD` is a rule about what a NEW password
-    may be, not about what an existing one is -- `LoginAttempt` below carries
-    no such rule, because a login checks a password against what is stored,
-    and must not 422 an account whose password predates this rule."""
+    """Accepting an invite -- the one place an account is made.
+    `MIN_PASSWORD` is a rule about what a NEW password may be, not about what
+    an existing one is -- `LoginAttempt` below carries no such rule, because a
+    login checks a password against what is stored, and must not 422 an
+    account whose password predates this rule."""
 
     password: str = Field(min_length=MIN_PASSWORD)
 
@@ -56,18 +65,6 @@ class LoginAttempt(_WithEmail):
     for both failures, not as a 422 that gives its length away."""
 
     password: str
-
-
-@router.post("/auth/register")
-def register(body: Credentials) -> dict:
-    with neo4j_session() as session:
-        try:
-            token = identity.create_account(session, email=body.email, password=body.password)
-        except identity.EmailTaken:
-            raise HTTPException(status_code=409, detail="that email is already registered")
-    # THE GATE CLOSES ON THE FIRST ACCOUNT, not at the next restart.
-    auth.note_account_created()
-    return {"token": token, "email": body.email.lower()}
 
 
 @router.post("/auth/login")
@@ -106,6 +103,15 @@ def accept_invite(code: str, body: Credentials) -> dict:
         except identity.InviteSpent:
             raise HTTPException(status_code=410, detail="that invitation has been used")
         except identity.EmailTaken:
-            raise HTTPException(status_code=409, detail="that email is already registered")
+            # ITS OWN MESSAGE, NOT THE GENERIC "already registered". This is
+            # the returning player who clicked their DM's link with the
+            # address they already play under, and a frontend cannot route
+            # them to sign-in if this 409 reads exactly like every other one.
+            # It says what to do rather than only what went wrong.
+            raise HTTPException(
+                status_code=409,
+                detail="that email already has an account here; sign in first",
+            )
+    # THE GATE CLOSES ON THE FIRST ACCOUNT, not at the next restart.
     auth.note_account_created()
     return {"token": token, "email": body.email.lower()}
