@@ -173,6 +173,18 @@ def read_revealed(campaign: str) -> dict:
         return {"revealed": player.revealed(session, slug=campaign)}
 
 
+@router.get("/cast")
+def list_cast(http: Request, campaign: str) -> dict:
+    """Everyone the table has met, for the Cast room.
+
+    NO `guard` AND NO `dm_only`: this is the player's own room, and every row
+    in it is a grant the DM already made. `ReaderGate` decides whether the
+    caller is anybody at all; the query decides what anybody may see.
+    """
+    with read_only_session() as session:
+        return {"cast": player.cast_for(session, slug=campaign, reader=_reader(http))}
+
+
 @router.get("/log")
 def read_log(campaign: str) -> dict:
     """The adventure so far, newest night first.

@@ -184,6 +184,37 @@ RETURN s.id AS section_id, s.heading AS heading, s.text AS text,
        }) AS connections
 """
 
+#: Everyone the table has met, as a player may have them.
+#:
+#: A PROJECTION OF GRANTS, NOT A NEW ONE. `REVEALED` already decides who is in
+#: this list; this adds only the kind and a blurb, so there is no second rule
+#: about visibility for the two to disagree about.
+#:
+#: THE NAME IS THE ONE THE TABLE LEARNED. `as_name` wins over `e.name`, the
+#: same ruling `ENTITY_PLAYER` makes -- if the party met somebody under a false
+#: name, the true name is not in this payload at all.
+#:
+#: `invented` IS ABSENT, and must stay absent. It is the DM's note about which
+#: parts a model supplied, and reader.py refuses to send it to a player.
+CAST_PLAYER = """
+MATCH (:Campaign {slug:$slug})-[g:REVEALED]->(e:Entity)
+RETURN e.id AS id,
+       CASE WHEN coalesce(g.as_name, '') <> '' THEN g.as_name ELSE e.name END AS name,
+       coalesce(e.kind, '') AS kind,
+       coalesce(g.as_name, '') AS as_name,
+       coalesce(g.at_session, '') AS at_session,
+       coalesce(e.blurb, e.role, '') AS blurb
+ORDER BY name
+"""
+
+
+def cast_for(tx, *, slug: str, reader: str) -> list[dict]:
+    """Everyone this table has met. `reader` is accepted and unused today: the
+    cast is the same for every seat, and taking it now means a later
+    per-player rule is a change here rather than a change at every call site."""
+    return [dict(r) for r in tx.run(CAST_PLAYER, {"slug": slug})]
+
+
 VISIBLE_IDS = """
 MATCH (:Campaign {slug:$slug})-[:REVEALED]->(t)
 RETURN collect(t.id) AS ids
