@@ -109,13 +109,22 @@ strict licence check stays on DM keys, where it belongs.
 
 | Route | Gate | Returns |
 |---|---|---|
-| `POST /api/table/invite` | DM, `guard`ed | a code and a URL |
-| `GET /api/invite/{code}` | **in `OPEN_PATHS`** | campaign name, inviter name — *nothing else* |
-| `POST /api/invite/{code}/accept` | open, consumes the code | creates the account, seats as `player`, returns a token |
+| `POST /api/table/invite` | DM only | a code and a URL |
+| `GET /invite/{code}` | **open, outside `/api`** | campaign name, inviter name — *nothing else* |
+| `POST /invite/{code}/accept` | open, consumes the code | creates the account, seats as `player`, returns a token |
+| `POST /auth/register`, `POST /auth/login` | open, outside `/api` | a token |
 
-The middle row is the load-bearing one. It answers *before* the reader gate, the
-way `/health` does, so an invited stranger holding no credential can be told
-whose game they have been asked to join. It must never return book text.
+The middle rows are the load-bearing ones. They answer *before* the reader gate,
+the way `/health` does, so an invited stranger holding no credential can be told
+whose game they have been asked to join. They must never return book text.
+
+**They live outside `/api`, and that is a requirement rather than a preference.**
+`ReaderGate` guarantees that nothing under `/api` answers without a credential,
+and `tests/test_api/test_auth.py` enforces it by enumerating the app's own
+routing table — so a route added later is covered the day it is added. Putting a
+public route under `/api` would force that test to grow an exception list, and an
+invariant with exceptions is not an invariant. The root is where the already-open
+paths (`/health`, `/docs`) live.
 
 **The `Door` demotes rather than dies.** The sign-in page carries a secondary
 "Running one, with a key?" affordance that swaps the email fields for today's
