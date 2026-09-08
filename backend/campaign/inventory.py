@@ -191,3 +191,33 @@ def party_ledger(tx, *, slug: str) -> list[dict]:
 def provenance(tx, *, slug: str, item: str) -> list[dict]:
     """Every hand it has passed through. The reason time is a property."""
     return [dict(r) for r in tx.run(PROVENANCE, {"slug": slug, "item": item})]
+
+
+#: The same shape as every other `HOLDS` query in this file: both ends are
+#: `:Entity` matched by `id`, and the edge -- not the item -- carries the
+#: campaign. An item has no `slug` of its own to filter on; the table it is
+#: shared at is a property of the holding, not of the thing held.
+#:
+#: `until_session IS NULL` IS LOAD-BEARING HERE TOO. Without it a party that
+#: once held an item and handed it off keeps a CLOSED `HOLDS` edge behind --
+#: `give` never deletes one, only stamps it -- and a query that does not
+#: filter on "still open" would tell a player they may move an item the party
+#: gave away sessions ago. This is the boundary of what a player may move, so
+#: it has to ask what the party holds NOW, the same question every other
+#: current-holding query in this file asks.
+PARTY_HOLDS = """
+MATCH (:Entity {id:$party})-[h:HOLDS {campaign:$slug}]->(:Entity {id:$item})
+WHERE h.until_session IS NULL
+RETURN count(*) AS n
+"""
+
+
+def party_holds(tx, *, slug: str, item: str) -> bool:
+    """Whether the party -- rather than one person -- is carrying this.
+
+    THE BOUNDARY OF WHAT A PLAYER MAY MOVE. The shared haul is the table's to
+    divide; an item in an NPC's pocket or on the DM's own list is not, and the
+    difference is exactly which holder the HOLDS edge starts from.
+    """
+    row = tx.run(PARTY_HOLDS, {"slug": slug, "party": party_id(slug), "item": item}).single()
+    return bool(row and row["n"])

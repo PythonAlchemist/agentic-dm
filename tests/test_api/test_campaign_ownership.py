@@ -44,7 +44,17 @@ READ_ONLY_POSTS = frozenset({"plan_cluster_route", "draft_expansion"})
 #: by `guard` (auto-claim). `/invite` uses `dm_only` on purpose: a co-DM
 #: seating a player is delegation, not escalation, and that is exactly the
 #: case `guard`'s ownership-only question cannot express.
-OWNERSHIP_CHECKS = frozenset({"guard", "dm_only"})
+#:
+#: `_may_move` IS A THIRD SUCH FUNCTION, NOT A ROUTE THAT SKIPPED THE OTHERS.
+#: `give_item`/`drop_item` call it instead of `guard` directly because it is a
+#: second door beside `guard`, not a replacement for it: it falls through to
+#: `guard` itself for everyone except a seated player or DM moving something
+#: the party already holds. Walking only the route's own AST would not see
+#: that inner `guard` call -- it lives in `_may_move`'s body, a different
+#: function -- so `_may_move` has to be named here directly, the same way
+#: `dm_only` is, rather than the sweep trying to inline every helper a route
+#: might call.
+OWNERSHIP_CHECKS = frozenset({"guard", "dm_only", "_may_move"})
 
 #: Writes a PLAYER is supposed to be able to make to a table they do not own.
 #:

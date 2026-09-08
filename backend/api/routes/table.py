@@ -877,9 +877,25 @@ def read_provenance(campaign: str, item: str) -> dict:
                                                 item=item)}
 
 
+def _may_move(http: Request, campaign: str, item: str) -> None:
+    """The owner may move anything; a seated player may move the party's own.
+
+    NOT A WEAKENING OF `guard`, A SECOND DOOR BESIDE IT. `guard` still decides
+    everything else on this router, and the only thing this admits is a person
+    with a chair at this table moving something the table already shares.
+    """
+    reader = _reader(http)
+    with read_only_session() as session:
+        role = roles.role_of(session, slug=campaign, reader=reader)
+        shared = inventory.party_holds(session, slug=campaign, item=item)
+    if role in (roles.PLAYER, roles.DM) and shared:
+        return
+    guard(http, campaign)
+
+
 @router.post("/inventory/give")
 def give_item(http: Request, request: GiveRequest) -> dict:
-    guard(http, request.campaign)
+    _may_move(http, request.campaign, request.item)
     try:
         with neo4j_session() as session:
             return session.execute_write(lambda tx: inventory.give(
@@ -894,7 +910,7 @@ def give_item(http: Request, request: GiveRequest) -> dict:
 def drop_item(http: Request, request: GiveRequest) -> dict:
     """Put it down. The holding CLOSES; it is not deleted -- that the party
     carried the Sunsword for six sessions stays true."""
-    guard(http, request.campaign)
+    _may_move(http, request.campaign, request.item)
     with neo4j_session() as session:
         return {"dropped": session.execute_write(lambda tx: inventory.drop(
             tx, slug=request.campaign, item=request.item,

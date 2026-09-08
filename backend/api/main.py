@@ -12,8 +12,6 @@ from backend.api import auth
 from backend.api.auth import (
     OPEN_PATHS,
     MisconfiguredTokens,
-    gated,
-    identify,
     readers,
 )
 from backend.api.routes import access, homebrew, lab, table
@@ -45,6 +43,14 @@ class ReaderGate:
     stalls the WHOLE event loop, every request on the process, for the length
     of one graph round-trip. Awaiting them here keeps the loop free without
     changing their signatures, which other callers rely on being synchronous.
+
+    CALLED AS `auth.gated` / `auth.identify`, NEVER A BARE NAME FROM
+    `from ... import`. A name imported that way is snapshotted at import
+    time; reassigning `auth.identify` later -- which is exactly what a test
+    monkeypatching a fake reader does -- would leave this middleware still
+    holding the original function and every such test would 401 for a reason
+    that has nothing to do with what it is testing. The qualified form looks
+    the attribute up on every call, so a patched `auth` module reaches here.
     """
 
     def __init__(self, app: ASGIApp) -> None:
@@ -54,7 +60,7 @@ class ReaderGate:
         if scope["type"] not in ("http", "websocket"):
             await self.app(scope, receive, send)
             return
-        if not await run_in_threadpool(gated):
+        if not await run_in_threadpool(auth.gated):
             await self.app(scope, receive, send)
             return
         path = scope.get("path", "")
@@ -87,7 +93,7 @@ class ReaderGate:
                     offered = token.strip()
                 break
 
-        who = await run_in_threadpool(identify, offered)
+        who = await run_in_threadpool(auth.identify, offered)
         if who:
             # THE NAME TRAVELS. `identify` returns WHO, and this used to throw
             # that away -- so the per-person-token design's whole payoff, that
