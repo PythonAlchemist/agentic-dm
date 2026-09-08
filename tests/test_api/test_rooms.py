@@ -25,11 +25,25 @@ SLUG = "test-rooms-table"
 #: matches both item and holder by `id` against an existing `:Entity`, so
 #: each has to be minted before a test can hand it anywhere, and each is an
 #: `:Entity` the campaign-owned sweep below never reaches on its own.
+#:
+#: `pytest-cos:strahd-von-zarovich` IS SHAPED LIKE A CANON ID AND IS NOT ONE.
+#: The `xfail` below needs an id minted from a name -- that is the whole thing
+#: it is about -- but `cos:strahd-von-zarovich` is a REAL node in a database
+#: holding two published books, and this file's teardown deletes every id in
+#: this list by name. A prefix nobody's canon uses keeps the shape (`<book>:
+#: <name-slug>`) without putting the real Strahd one misconfigured NEO4J_URI
+#: away from a DETACH DELETE.
 MINTED_ENTITY_IDS = [
-    "e-met", "e-unmet", "e-alias", "e-inv", "e-route",
-    "wheel-lock key", "the DM's notebook", "saltmarrow", "kira",
+    "e-met", "e-unmet", "e-alias", "e-inv", "e-route", "e-face",
+    "wheel-lock key", "the DM's notebook", "saltmarrow", "kira", "brannock",
+    "pytest-cos:strahd-von-zarovich",
     f"hb:{SLUG}:the-party",
 ]
+
+#: Pictures are `:Asset`, not `:Entity`, so the sweep above never reaches them
+#: -- and an asset left behind is exactly the orphan `tests/conftest.py` opens
+#: by describing.
+MINTED_ASSET_IDS = ["asset:pytest-rooms-face", "asset:pytest-rooms-sketch"]
 
 
 @pytest.fixture
@@ -68,8 +82,10 @@ def table():
             "OPTIONAL MATCH (p:Player {campaign:$slug}) "
             "OPTIONAL MATCH (c)-[:HAS_SESSION]->(sess:Session) "
             "OPTIONAL MATCH (orphan:Entity) WHERE orphan.id IN $ids "
-            "DETACH DELETE c, t, p, sess, orphan",
-            {"slug": SLUG, "ids": MINTED_ENTITY_IDS},
+            "OPTIONAL MATCH (art:Asset) WHERE art.id IN $assets "
+            "DETACH DELETE c, t, p, sess, orphan, art",
+            {"slug": SLUG, "ids": MINTED_ENTITY_IDS,
+             "assets": MINTED_ASSET_IDS},
         )
 
 
@@ -103,7 +119,85 @@ def test_the_cast_uses_the_name_the_table_learned(table):
         found = reader.cast_for(s, slug=SLUG, reader="somebody")
     row = next(r for r in found if r["id"] == "e-alias")
     assert row["name"] == "the coachman"
-    assert "Strahd" not in str(row), "the true name must not be in the payload at all"
+    # NARROWED TO WHAT IS ACTUALLY GUARANTEED. This asserted "the true name is
+    # not in the payload at all" over `str(row)`, and passed only because the
+    # fixture id is `e-alias`. On real data `CAST_PLAYER` returns `e.id`, and
+    # canon ids are minted from names (`canon/spine.py` --
+    # `cos:strahd-von-zarovich`), so the row DOES carry it. The `xfail` below
+    # makes that sweeping claim on a canon-shaped id, where it fails honestly.
+    assert "Strahd" not in row["name"], "the name field is the alias, never the true one"
+
+
+@pytest.mark.neo4j
+@pytest.mark.xfail(
+    strict=True,
+    reason="ESCALATED AND UNANSWERED: `CAST_PLAYER` returns `e.id`, and canon "
+           "ids are minted from names (`canon/spine.py`), so an aliased canon "
+           "entity ships its own name in its key. The same is true of "
+           "`REVEALED` and `ENTITY_PLAYER` -- it is pre-existing, not "
+           "introduced by the Cast room -- and a surrogate id would change the "
+           "contract for `/e/{id}`, `entity_for`, `reveal` and `conceal` at "
+           "once. That is the owner's call, not this branch's, so the claim "
+           "ships as a red test rather than as a green one that is false. The "
+           "day the question is answered this becomes the regression test.",
+)
+def test_the_cast_carries_no_trace_of_the_true_name(table):
+    """The sweeping claim, on an id shaped the way real ones are.
+
+    `test_the_cast_uses_the_name_the_table_learned` used to assert this over
+    `str(row)` and passed only because its fixture id is `e-alias`. Nothing
+    about the query changed to make that true; the fixture was just not shaped
+    like production. Here it is, shaped like production.
+
+    LOWERCASED, because canon ids are slugs: `"Strahd" not in str(row)` is
+    green even on `cos:strahd-von-zarovich`, which is the second way that
+    assertion was reassuring without being a test of anything.
+    """
+    with neo4j_session() as s:
+        s.run(
+            "MATCH (c:Campaign {slug:$slug}) "
+            "CREATE (e:Entity {id:'pytest-cos:strahd-von-zarovich', "
+            "                  name:'Strahd von Zarovich', kind:'npc'}) "
+            "CREATE (c)-[:REVEALED {as_name:'the coachman'}]->(e)",
+            {"slug": SLUG},
+        )
+        found = reader.cast_for(s, slug=SLUG, reader="somebody")
+    row = next(r for r in found if r["name"] == "the coachman")
+    assert "strahd" not in str(row).lower(), (
+        "the true name must not be in the payload at all")
+
+
+@pytest.mark.neo4j
+def test_the_cast_carries_the_primary_portrait(table):
+    """Spec 6 puts a portrait on the row, and the N+1 is why.
+
+    Without it a Cast room of nine NPCs fires nine `/portraits` calls behind
+    the one read that exists to replace them -- so the asset id has to arrive
+    with the row, and it has to be the SAME one `/portraits` would have put
+    first, or the two screens draw different faces for one person.
+    """
+    with neo4j_session() as s:
+        s.run(
+            "MATCH (c:Campaign {slug:$slug}) "
+            "CREATE (e:Entity {id:'e-face', name:'Ireena', kind:'npc'}) "
+            "CREATE (c)-[:REVEALED]->(e) "
+            "CREATE (a:Asset {id:'asset:pytest-rooms-face', origin:'uploaded', "
+            "                 media_type:'image/png'}) "
+            "CREATE (b:Asset {id:'asset:pytest-rooms-sketch', origin:'generated', "
+            "                 media_type:'image/png'}) "
+            # The non-primary one is created FIRST and sorts EARLIER by id, so
+            # a query that forgot to order by `primary` would return it.
+            "CREATE (e)-[:PORTRAYED_BY {campaign:$slug, primary:false}]->(b) "
+            "CREATE (e)-[:PORTRAYED_BY {campaign:$slug, primary:true}]->(a) "
+            "CREATE (plain:Entity {id:'e-met', name:'Captain Saltmarrow', kind:'npc'}) "
+            "CREATE (c)-[:REVEALED]->(plain)",
+            {"slug": SLUG},
+        )
+        found = reader.cast_for(s, slug=SLUG, reader="somebody")
+    rows = {r["id"]: r for r in found}
+    assert rows["e-face"]["portrait"] == "asset:pytest-rooms-face"
+    assert rows["e-met"]["portrait"] == "", (
+        "a face nobody has drawn yet is a row, not a missing one")
 
 
 @pytest.mark.neo4j
@@ -131,6 +225,43 @@ def test_the_route_returns_the_cast(table):
             {"slug": SLUG},
         )
     got = TestClient(app).get(f"/api/table/cast?campaign={SLUG}")
+    assert got.status_code == 200
+    assert [r["name"] for r in got.json()["cast"]] == ["Enna"]
+
+
+@pytest.mark.neo4j
+def test_a_seated_players_token_reaches_the_cast_under_a_closed_gate(table, monkeypatch):
+    """The only route-level `/cast` test above runs on an OPEN deployment.
+
+    `/cast` carries no `guard` and no `dm_only` on purpose -- it is the
+    player's own room -- and the whole argument for that is that `ReaderGate`
+    has already decided the caller is somebody. On an ungated deployment the
+    gate returns before it ever looks at a header, so the test above proves
+    the route answers and proves nothing about the door in front of it. This
+    closes the gate and sends a seated player's token through it.
+    """
+    from backend.api import auth
+
+    with neo4j_session() as s:
+        s.run("MATCH (c:Campaign {slug:$slug}) SET c.owner = 'the-dm'", {"slug": SLUG})
+        s.run(
+            "MATCH (c:Campaign {slug:$slug}) "
+            "CREATE (e:Entity {id:'e-route', name:'Enna', kind:'npc'}) "
+            "CREATE (c)-[:REVEALED]->(e)",
+            {"slug": SLUG},
+        )
+        s.execute_write(lambda tx: roles.seat(tx, slug=SLUG, reader="kira", role=roles.PLAYER))
+
+    # `auth.gated()` reads `readers()`, so patching it is what CLOSES the gate.
+    monkeypatch.setattr(auth, "readers", lambda: {"x": "owner"})
+    monkeypatch.setattr(auth, "identify", lambda token: "kira" if token == "k" else "")
+    client = TestClient(app)
+
+    refused = client.get(f"/api/table/cast?campaign={SLUG}")
+    assert refused.status_code == 401, "a closed gate must refuse an anonymous caller"
+
+    got = client.get(f"/api/table/cast?campaign={SLUG}",
+                     headers={"Authorization": "Bearer k"})
     assert got.status_code == 200
     assert [r["name"] for r in got.json()["cast"]] == ["Enna"]
 
@@ -250,6 +381,101 @@ def test_a_player_may_not_move_an_item_the_party_no_longer_holds(table, monkeypa
         json={"campaign": SLUG, "item": "wheel-lock key", "holder": "kira"},
     )
     assert got.status_code == 403
+
+
+def _a_table_with_two_players(s):
+    """An owned table, a shared key, and two PCs to pass it between.
+
+    The owner is NOT `kira`, so `guard` alone refuses her outright: whatever
+    lets her through has to be the second door, and nothing else.
+    """
+    s.run("MATCH (c:Campaign {slug:$slug}) SET c.owner = 'the-dm'", {"slug": SLUG})
+    s.run("MERGE (:Entity:ITEM {id:'wheel-lock key', plane:'canon', "
+          "name:'wheel-lock key'})")
+    s.run("MERGE (:Entity:PC {id:'kira', plane:'campaign', "
+          "campaign:$slug, name:'Kira'})", {"slug": SLUG})
+    s.run("MERGE (:Entity:PC {id:'brannock', plane:'campaign', "
+          "campaign:$slug, name:'Brannock'})", {"slug": SLUG})
+    s.execute_write(lambda tx: roles.seat(tx, slug=SLUG, reader="kira", role=roles.PLAYER))
+
+
+def _kira_gives(monkeypatch, item, holder):
+    from backend.api import auth
+
+    monkeypatch.setattr(auth, "identify", lambda token: "kira" if token == "k" else "")
+    monkeypatch.setattr(auth, "readers", lambda: {"x": "owner"})
+    return TestClient(app).post(
+        "/api/table/inventory/give",
+        headers={"Authorization": "Bearer k"},
+        json={"campaign": SLUG, "item": item, "holder": holder},
+    )
+
+
+@pytest.mark.neo4j
+def test_a_player_may_give_a_held_item_back_to_the_party(table, monkeypatch):
+    """Spec 6's missing clause, and the bug it was hiding.
+
+    Taking a party item CLOSES the party's holding and OPENS one from the PC,
+    so `party_holds` goes false the instant the first permitted move lands. A
+    predicate that is only `party_holds` therefore allows dividing a haul and
+    refuses returning to the pile -- the same player, the same item, one move
+    later. `pc_holds` is the other half of the clause and the fix for both.
+    """
+    from backend.campaign import inventory
+
+    with neo4j_session() as s:
+        _a_table_with_two_players(s)
+        s.execute_write(lambda tx: inventory.ensure_party(tx, slug=SLUG))
+        s.execute_write(lambda tx: inventory.give(
+            tx, slug=SLUG, item="wheel-lock key", holder="kira"))
+
+    got = _kira_gives(monkeypatch, "wheel-lock key", inventory.party_id(SLUG))
+    assert got.status_code == 200
+
+
+@pytest.mark.neo4j
+def test_a_player_may_pass_an_item_to_another_players_pc(table, monkeypatch):
+    """The other move `party_holds` alone refused: kira has the key, and
+    handing it across the table is the ordinary thing a party does with it."""
+    from backend.campaign import inventory
+
+    with neo4j_session() as s:
+        _a_table_with_two_players(s)
+        s.execute_write(lambda tx: inventory.ensure_party(tx, slug=SLUG))
+        s.execute_write(lambda tx: inventory.give(
+            tx, slug=SLUG, item="wheel-lock key", holder="kira"))
+
+    got = _kira_gives(monkeypatch, "wheel-lock key", "brannock")
+    assert got.status_code == 200
+
+
+@pytest.mark.neo4j
+def test_a_player_may_not_give_a_party_item_to_a_canon_entity(table, monkeypatch):
+    """The destination was unbounded, under a rule that is one-way.
+
+    `inventory.OPEN` matches its holder by `id` with no campaign and no plane,
+    so a seated player could hand the party's key to any `:Entity` in a graph
+    that holds two published books -- and since a holding is stamped closed
+    rather than deleted, no route in this API takes it back.
+    """
+    from backend.campaign import inventory
+
+    with neo4j_session() as s:
+        _a_table_with_two_players(s)
+        s.run("MERGE (:Entity:NPC {id:'saltmarrow', plane:'canon', "
+              "name:'Captain Saltmarrow'})")
+        s.execute_write(lambda tx: inventory.ensure_party(tx, slug=SLUG))
+        s.execute_write(lambda tx: inventory.give(
+            tx, slug=SLUG, item="wheel-lock key", holder=inventory.party_id(SLUG)))
+
+    got = _kira_gives(monkeypatch, "wheel-lock key", "saltmarrow")
+    assert got.status_code == 403
+
+    with neo4j_session() as s:
+        held = s.execute_read(lambda tx: inventory.held_by(
+            tx, slug=SLUG, holder=inventory.party_id(SLUG)))
+    assert [row["item_id"] for row in held] == ["wheel-lock key"], (
+        "the refusal must leave the party's holding open, not half-moved")
 
 
 @pytest.mark.neo4j

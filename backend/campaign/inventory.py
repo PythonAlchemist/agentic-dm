@@ -221,3 +221,69 @@ def party_holds(tx, *, slug: str, item: str) -> bool:
     """
     row = tx.run(PARTY_HOLDS, {"slug": slug, "party": party_id(slug), "item": item}).single()
     return bool(row and row["n"])
+
+
+#: THE OTHER HALF OF THE SAME PREDICATE. Spec 6 binds a player's reach to items
+#: held "by the party OR BY A PC OF THAT CAMPAIGN", and `party_holds` alone is
+#: only the first clause. Without this one the feature contradicts itself in the
+#: ordinary case: a player takes a party item, `give` CLOSES the party's holding
+#: and OPENS one from their PC, `party_holds` goes false -- and handing it back
+#: to the pile, or across the table to another player, is refused. Dividing a
+#: haul worked; undividing it did not.
+#:
+#: `:Entity:PC` WITH A `campaign` PROPERTY is the shape `roles.py` documents
+#: ("that is an `:Entity:PC` in the campaign plane") and the shape every
+#: campaign-plane node `homebrew.py` mints wears: a label for the kind, the slug
+#: in a property. `graph/operations.py` has an older PC writer that sets
+#: `entity_type:'PC'` and no `campaign` at all -- deliberately NOT matched here,
+#: because a node carrying no campaign cannot be said to be a PC OF this one,
+#: and admitting it would reopen exactly the unbounded reach `of_this_table`
+#: below exists to close.
+#:
+#: `until_session IS NULL` FOR THE REASON `PARTY_HOLDS` CARRIES IT: `give`
+#: stamps a holding closed rather than deleting it, so without the filter a PC
+#: who handed something to an NPC three sessions ago still authorises moving it.
+PC_HOLDS = """
+MATCH (:Entity:PC {campaign:$slug})-[h:HOLDS {campaign:$slug}]->(:Entity {id:$item})
+WHERE h.until_session IS NULL
+RETURN count(*) AS n
+"""
+
+
+def pc_holds(tx, *, slug: str, item: str) -> bool:
+    """Whether a PC of THIS table is carrying this.
+
+    SCOPED BY `campaign`, NOT JUST BY THE LABEL. The graph holds two published
+    books and every table's characters at once, so "a PC" without "of this
+    campaign" would let one table's players move another table's gear.
+    """
+    row = tx.run(PC_HOLDS, {"slug": slug, "item": item}).single()
+    return bool(row and row["n"])
+
+
+#: The same question asked of an id rather than of a holding.
+IS_PC = """
+MATCH (:Entity:PC {id:$holder, campaign:$slug})
+RETURN count(*) AS n
+"""
+
+
+def of_this_table(tx, *, slug: str, holder: str) -> bool:
+    """Whether this id is the party, or a PC of this campaign.
+
+    THE DESTINATION NEEDS THE SAME PREDICATE THE SOURCE DOES, and `give`'s own
+    `OPEN` cannot supply it: it matches a holder by `id` alone, with no plane
+    and no campaign, so "hand the party's item to somebody" reaches ANY
+    `:Entity` in a graph that holds two published books -- `cos:strahd-von-
+    zarovich` included. Under a ledger whose whole design is that a holding is
+    stamped closed and never deleted, that is a move nobody can take back
+    through this API.
+
+    So a player may put a thing down only where a player may pick one up. A
+    caller who came through `guard` owns the table and keeps the DM's latitude:
+    handing the party's sword to an NPC is a real thing a DM does.
+    """
+    if holder == party_id(slug):
+        return True
+    row = tx.run(IS_PC, {"slug": slug, "holder": holder}).single()
+    return bool(row and row["n"])

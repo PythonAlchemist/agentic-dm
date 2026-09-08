@@ -180,6 +180,13 @@ def list_cast(http: Request, campaign: str) -> dict:
     NO `guard` AND NO `dm_only`: this is the player's own room, and every row
     in it is a grant the DM already made. `ReaderGate` decides whether the
     caller is anybody at all; the query decides what anybody may see.
+
+    `cast_for` TAKES THE READER AND DOES NOT SCOPE BY IT. The cast is the same
+    for every seat -- it is a projection of `REVEALED`, which is a fact about
+    the table rather than about one player -- so the argument is there for a
+    later per-player rule to become a change in `reader.py` rather than a
+    change at every call site. `read_revealed` and `read_log` sit on the same
+    ruling for the same reason.
     """
     with read_only_session() as session:
         return {"cast": player.cast_for(session, slug=campaign, reader=_reader(http))}
@@ -900,25 +907,47 @@ def read_provenance(campaign: str, item: str) -> dict:
                                                 item=item)}
 
 
-def _may_move(http: Request, campaign: str, item: str) -> None:
-    """The owner may move anything; a seated player may move the party's own.
+def _may_move(http: Request, campaign: str, item: str, holder: str) -> None:
+    """The owner may move anything; a seated player may move the table's own,
+    and only between the table's own hands.
 
     NOT A WEAKENING OF `guard`, A SECOND DOOR BESIDE IT. `guard` still decides
     everything else on this router, and the only thing this admits is a person
     with a chair at this table moving something the table already shares.
+
+    BOTH ENDS ARE CHECKED, because only one of them was and the ledger is
+    one-way. The source is spec 6's own predicate -- the party, or a PC of this
+    campaign -- and `pc_holds` is what makes returning an item to the pile, or
+    passing it to another player, work at all: taking it closed the party's
+    holding, so `party_holds` alone answered "no" to the second half of every
+    move it had just allowed the first half of. The destination is the SAME
+    predicate applied to where the thing lands, because `inventory.OPEN`
+    matches a holder by `id` with no campaign and no plane: unbounded, that
+    door hands the party's sword to `cos:strahd-von-zarovich` and no route in
+    this API takes it back.
+
+    THIS FAST PATH SKIPS `guard`, AND THEREFORE SKIPS AUTO-CLAIM. `guard` takes
+    an unowned campaign for whoever first writes to it; a player moving an item
+    at an unclaimed table comes through here instead and does NOT become its
+    owner. That is intended -- picking up a dagger is not a claim on somebody
+    else's game -- and it is the one behaviour of `guard` this door deliberately
+    does not reproduce.
     """
     reader = _reader(http)
     with read_only_session() as session:
         role = roles.role_of(session, slug=campaign, reader=reader)
-        shared = inventory.party_holds(session, slug=campaign, item=item)
-    if role in (roles.PLAYER, roles.DM) and shared:
+        ours = (inventory.party_holds(session, slug=campaign, item=item)
+                or inventory.pc_holds(session, slug=campaign, item=item))
+        lands_here = inventory.of_this_table(session, slug=campaign,
+                                             holder=holder)
+    if role in (roles.PLAYER, roles.DM) and ours and lands_here:
         return
     guard(http, campaign)
 
 
 @router.post("/inventory/give")
 def give_item(http: Request, request: GiveRequest) -> dict:
-    _may_move(http, request.campaign, request.item)
+    _may_move(http, request.campaign, request.item, request.holder)
     try:
         with neo4j_session() as session:
             return session.execute_write(lambda tx: inventory.give(
@@ -932,8 +961,12 @@ def give_item(http: Request, request: GiveRequest) -> dict:
 @router.post("/inventory/drop")
 def drop_item(http: Request, request: GiveRequest) -> dict:
     """Put it down. The holding CLOSES; it is not deleted -- that the party
-    carried the Sunsword for six sessions stays true."""
-    _may_move(http, request.campaign, request.item)
+    carried the Sunsword for six sessions stays true.
+
+    `holder` IS WHOSE HANDS IT LEAVES, and it goes through the same predicate a
+    destination does: a player may close a holding of the party's or of a PC of
+    this table, and nobody else's."""
+    _may_move(http, request.campaign, request.item, request.holder)
     with neo4j_session() as session:
         return {"dropped": session.execute_write(lambda tx: inventory.drop(
             tx, slug=request.campaign, item=request.item,

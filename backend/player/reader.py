@@ -192,18 +192,52 @@ RETURN s.id AS section_id, s.heading AS heading, s.text AS text,
 #:
 #: THE NAME IS THE ONE THE TABLE LEARNED. `as_name` wins over `e.name`, the
 #: same ruling `ENTITY_PLAYER` makes -- if the party met somebody under a false
-#: name, the true name is not in this payload at all.
+#: name, `name` is the false one.
+#:
+#: THE `name` FIELD IS THE GUARANTEE; THE ROW IS NOT, and saying otherwise here
+#: would be the same defect as a green test that asserts it. Two other channels
+#: on this row can still carry the true name, both PRE-EXISTING on `REVEALED`
+#: and `ENTITY_PLAYER` rather than introduced here:
+#:
+#:   1. `id`. Canon ids are minted from names (`canon/spine.py` --
+#:      `cos:strahd-von-zarovich`), so an aliased canon entity ships its own
+#:      name in its key. A surrogate id would change the contract for
+#:      `/e/{id}`, `entity_for`, `reveal` and `conceal` all at once, so it is
+#:      escalated to the owner and unanswered -- see the `xfail` in
+#:      `tests/test_api/test_rooms.py` that becomes the regression test the day
+#:      it is answered.
+#:   2. `blurb`, which is `e.role` -- DM-authored prose that can name somebody
+#:      as surely as an id can ("Strahd's coachman").
+#:
+#: `blurb` IS `e.role` AND NOTHING ELSE. It read `coalesce(e.blurb, e.role, '')`
+#: and no writer anywhere in this repo ever sets `blurb`, so the first term
+#: never fired: a field the schema does not have, in a coalesce that made the
+#: query look like it had two sources when it had one.
 #:
 #: `invented` IS ABSENT, and must stay absent. It is the DM's note about which
 #: parts a model supplied, and reader.py refuses to send it to a player.
+#:
+#: THE PORTRAIT IS HERE BECAUSE THE N+1 IS WHY THIS QUERY EXISTS. Spec 6 puts a
+#: portrait asset on the cast row; without it a Cast room of nine NPCs fires
+#: nine `/portraits` calls behind the one read that was supposed to replace
+#: them. Matched on the same edge and the same campaign predicate
+#: `assets.PORTRAITS` walks, ordered the same way, so the id here and the first
+#: row there cannot disagree. `OPTIONAL`, and `''` when there is none: a face
+#: nobody has drawn yet is a row, not a missing one.
 CAST_PLAYER = """
 MATCH (:Campaign {slug:$slug})-[g:REVEALED]->(e:Entity)
+OPTIONAL MATCH (e)-[r:PORTRAYED_BY]->(a:Asset)
+WHERE r.campaign = $slug OR r.campaign IS NULL
+WITH e, g, a, coalesce(r.primary, false) AS primary
+ORDER BY primary DESC, a.id
+WITH e, g, collect(a.id) AS portraits
 RETURN e.id AS id,
        CASE WHEN coalesce(g.as_name, '') <> '' THEN g.as_name ELSE e.name END AS name,
        coalesce(e.kind, '') AS kind,
        coalesce(g.as_name, '') AS as_name,
        coalesce(g.at_session, '') AS at_session,
-       coalesce(e.blurb, e.role, '') AS blurb
+       coalesce(e.role, '') AS blurb,
+       coalesce(head(portraits), '') AS portrait
 ORDER BY name
 """
 

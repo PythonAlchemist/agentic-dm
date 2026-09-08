@@ -9,10 +9,15 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from backend.api import auth
+
+#: `OPEN_PATHS` IS DATA AND `MisconfiguredTokens` IS A TYPE, so importing them
+#: by name is safe -- neither is a function a test reassigns. Every CALLABLE is
+#: reached as `auth.<name>` instead, `readers` included: it is the one this
+#: module used to hold as a bare name, and it is monkeypatched in the same
+#: tests that patch `auth.identify`, for the reason `ReaderGate` records below.
 from backend.api.auth import (
     OPEN_PATHS,
     MisconfiguredTokens,
-    readers,
 )
 from backend.api.routes import access, homebrew, lab, table
 from backend.core.config import settings
@@ -137,7 +142,7 @@ async def lifespan(app: FastAPI):
     # the mistake used to serve two books to anyone who found the URL while the
     # frontend's stored token went on working, so nobody would notice.
     try:
-        known = readers()
+        known = auth.readers()
     except MisconfiguredTokens as exc:
         print(f"[auth] REFUSING TO START -- {exc}")
         raise

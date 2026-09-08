@@ -112,6 +112,33 @@ class TestEveryWriteRouteIsGuarded:
                 missing.append(node.name)
         assert not missing, f"write routes with no ownership check: {missing}"
 
+    def test_the_second_door_still_falls_through_to_the_guard(self):
+        """`_may_move` is an ownership check ONLY BECAUSE OF ITS LAST LINE.
+
+        `guard` and `dm_only` refuse by themselves; `_may_move` refuses by
+        calling `guard` when its fast path does not admit the caller. Delete
+        that one line and `give_item`/`drop_item` go completely unguarded while
+        the sweep above stays green, because the sweep only asks whether the
+        NAME appears in the route. So the name being in `OWNERSHIP_CHECKS` has
+        to be earned here, on the body, the same way
+        `test_a_player_write_takes_its_answerer_from_the_gate` earns the
+        `PLAYER_WRITES` exemption on the body of the route it exempts.
+        """
+        tree = ast.parse(Path("backend/api/routes/table.py").read_text(encoding="utf-8"))
+        bodies = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "_may_move"
+        ]
+        assert len(bodies) == 1, "_may_move is named in OWNERSHIP_CHECKS but not defined"
+        calls = {
+            n.func.id for n in ast.walk(bodies[0])
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+        }
+        assert "guard" in calls, (
+            "_may_move no longer falls through to guard -- every route calling it "
+            "is now unguarded, and the sweep above cannot see that"
+        )
+
     def test_a_player_write_takes_its_answerer_from_the_gate(self):
         """The exemption is only sound while the route cannot be told who is
         answering. A `reader` field in the body would make "somebody marked me
