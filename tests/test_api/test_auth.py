@@ -170,6 +170,17 @@ class TestInvitePathIsOpenButApiIsNot:
     def test_an_api_path_is_still_refused_on_the_same_deployment(self, gated):
         assert gated.get("/api/table/books").status_code == 401
 
+    def test_the_invite_namespace_holds_exactly_two_routes(self):
+        """The companion to `api_paths` above, for the namespace this task
+        widened the gate for. `access.router` mounts at the app root, so any
+        future handler there whose path starts `/invite/` is ANONYMOUS THE
+        INSTANT IT IS WRITTEN, with nothing failing to say so -- `/api` has
+        `TestEveryApiRouteIsGated` for exactly this reason; this is what
+        makes a third, unintended open route here a red test instead of a
+        silent one."""
+        paths = {p for p in app.openapi().get("paths", {}) if p.startswith("/invite/")}
+        assert paths == {"/invite/{code}", "/invite/{code}/accept"}
+
 
 class TestOpenWhenNothingIsConfigured:
     """What keeps local development and the other 2,281 tests working."""

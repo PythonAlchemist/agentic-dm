@@ -121,8 +121,23 @@ MATCH (i:Invite {code: $code, spent: false})-[:TO]->(c:Campaign)
 RETURN c.slug AS campaign, coalesce(c.name, c.slug) AS campaign_name, i.inviter AS inviter
 """
 
-SPEND_INVITE = """
-MATCH (i:Invite {code: $code, spent: false}) SET i.spent = true RETURN i.code AS code
+#: `MERGE`s an `:InviteClaim` keyed on the code -- NOT a `MATCH ... SET
+#: spent = true` on the `:Invite` itself. That single-statement form looks
+#: atomic and is not: Cypher evaluates a `MATCH`'s predicate once, binds the
+#: node, and does not re-check `spent` at write time, so two accepts racing
+#: the same code can both read `spent: false` before either commits and both
+#: seat somebody. A fresh node MERGEd under `invite_claim_code` (see
+#: `schema.py`) is the same fix `identity.CREATE` already uses for
+#: `EmailTaken`: the UNIQUENESS CONSTRAINT, not the MERGE, is what forces two
+#: racing claims on one code to resolve to one `ON CREATE` and one `ON
+#: MATCH` rather than two successes.
+CLAIM_INVITE = """
+MATCH (i:Invite {code: $code})-[:TO]->(c:Campaign)
+MERGE (claim:InviteClaim {code: $code})
+  ON CREATE SET claim.created = datetime(), i.spent = true
+  ON MATCH  SET claim.already_claimed = true
+RETURN c.slug AS campaign, coalesce(c.name, c.slug) AS campaign_name,
+       i.inviter AS inviter, coalesce(claim.already_claimed, false) AS already_claimed
 """
 
 
@@ -152,13 +167,26 @@ def read_invite(tx, *, code: str) -> dict:
 
 
 def redeem_invite(tx, *, code: str, email: str, password: str) -> str:
-    """Spend the code, make the account, and seat it. Returns the token."""
+    """Claim the code, make the account, and seat it. Returns the token.
+
+    `tx` MUST BE A TRANSACTION THIS FUNCTION'S CALLER CONTROLS THE COMMIT OF
+    -- `session.execute_write(lambda tx: redeem_invite(tx, ...))`, never a
+    bare `Session` -- because every statement below has to land together or
+    not at all. CLAIMING FIRST IS WHAT MAKES THAT SAFE: if `create_account`
+    then raises `EmailTaken`, or `roles.seat` fails, the exception propagates
+    out of this function uncaught, `execute_write` rolls the whole
+    transaction back, and the `:InviteClaim` this call just made rolls back
+    with it -- so a bad email guess does not burn a good code. Claiming
+    inside the same transaction as the write it gates, rather than as a
+    separate auto-commit statement, is also what stops a good redemption
+    from leaving a seatless account behind: either everything after the
+    claim lands too, or the claim itself never happened.
+    """
     from backend.campaign import roles
 
-    found = read_invite(tx, code=code)
-    if not found:
+    row = tx.run(CLAIM_INVITE, {"code": code}).single()
+    if not row or row["already_claimed"]:
         raise InviteSpent(code)
     token = create_account(tx, email=email, password=password)
-    roles.seat(tx, slug=found["campaign"], reader=_normalise(email), role="player")
-    tx.run(SPEND_INVITE, {"code": code})
+    roles.seat(tx, slug=row["campaign"], reader=_normalise(email), role="player")
     return token

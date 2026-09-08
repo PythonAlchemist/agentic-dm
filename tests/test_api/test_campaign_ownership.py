@@ -31,13 +31,19 @@ ROUTES: tuple[Path, ...] = (
 #: them would refuse a reader a preview of their own material.
 READ_ONLY_POSTS = frozenset({"plan_cluster_route", "draft_expansion"})
 
-#: Either function refuses a write to a table this reader may not make it to.
-#: `guard` asks "do you own this table" and claims it for whoever writes to it
-#: first; `dm_only` asks the narrower "are you this table's DM" and claims
-#: nothing, so a route calling it is at least as strictly checked, never less.
-#: `/invite` is DM-only for a reason no mere owner-check carries -- seating
-#: people is the DM's call specifically, not whoever's table this happens to
-#: be -- so it earns its own name here rather than being folded into `guard`.
+#: Either function refuses a write to a table this reader has no business
+#: making, but THEY ARE NOT ONE STRICTER THAN THE OTHER -- each admits a case
+#: the other refuses. `guard` asks "do you own this table" and CLAIMS it for
+#: whoever writes to it first, so an unclaimed table admits anybody; `dm_only`
+#: asks the narrower "are you seated in the DM's chair" via `roles.role_of`,
+#: which returns a SEATED role before it ever falls back to ownership -- so a
+#: reader seated with role `dm` who does NOT own the campaign PASSES
+#: `dm_only` and would be REFUSED by `guard` (`ownership.may_write` requires
+#: `owner == reader`), while an unclaimed table with nobody seated REFUSES
+#: `dm_only` (no seat, no owner, `role_of` returns `""`) and would be ADMITTED
+#: by `guard` (auto-claim). `/invite` uses `dm_only` on purpose: a co-DM
+#: seating a player is delegation, not escalation, and that is exactly the
+#: case `guard`'s ownership-only question cannot express.
 OWNERSHIP_CHECKS = frozenset({"guard", "dm_only"})
 
 #: Writes a PLAYER is supposed to be able to make to a table they do not own.

@@ -248,21 +248,67 @@ def test_a_short_password_is_refused(monkeypatch):
     assert r.status_code == 422
 
 
+#: A real table to mint invites against, seeded and torn down by
+#: `invite_table` below -- NOT `p13-home`. CI's Neo4j is a fresh service
+#: container with no campaigns in it at all (`.github/workflows/ci.yml`
+#: starts `neo4j:5-community` from empty), so minting against a table that
+#: only happens to exist on a laptop that already has a game in it meant
+#: these three tests skipped in CI forever, silently, running the security
+#: properties this task exists for nowhere at all.
+INVITE_CAMPAIGN = "test-invite-table"
+
+
+def _wipe_invite_debris(session, slug: str) -> None:
+    # `:Invite` AND `:InviteClaim` (see `identity.CLAIM_INVITE`) carry no
+    # `campaign` property for `check_invariants`' orphan sweep to catch, and
+    # a seated `:Player` is keyed on `(reader, campaign)` rather than owned by
+    # the campaign node itself -- none of `clean_accounts` (which only knows
+    # `:Account`) touches any of these, so this test file has to.
+    session.run(
+        "MATCH (i:Invite)-[:TO]->(:Campaign {slug:$s}) "
+        "OPTIONAL MATCH (claim:InviteClaim {code: i.code}) "
+        "DETACH DELETE i, claim",
+        {"s": slug},
+    ).consume()
+    session.run("MATCH (p:Player {campaign:$s}) DETACH DELETE p", {"s": slug}).consume()
+    session.run("MATCH (c:Campaign {slug:$s}) DETACH DELETE c", {"s": slug}).consume()
+
+
+@pytest.fixture
+def invite_table():
+    """A real, disposable campaign -- so `mint_invite` has something to
+    MATCH in every environment this suite runs in, CI included."""
+    with neo4j_session() as session:
+        _wipe_invite_debris(session, INVITE_CAMPAIGN)
+        session.run(
+            "CREATE (:Campaign {slug:$s, name:'Invite Test Table', plane:'campaign'})",
+            {"s": INVITE_CAMPAIGN},
+        ).consume()
+    yield INVITE_CAMPAIGN
+    with neo4j_session() as session:
+        _wipe_invite_debris(session, INVITE_CAMPAIGN)
+
+
 def _mint_or_skip(session, *, slug: str, inviter: str) -> str:
-    # `mint_invite` MATCHes the campaign and raises if it is absent. These
-    # tests are `@pytest.mark.neo4j` and CI runs `-m "not neo4j"`, so on a
-    # database that has simply never held `p13-home` this should read as
-    # "not applicable here," not as an error.
+    # BELT AND BRACES, NOT THE PRIMARY DEFENCE: `invite_table` guarantees the
+    # campaign exists, so this should never actually skip. It stays as a
+    # tripwire for a database that somehow doesn't have it, and the `except`
+    # is narrowed to `mint_invite`'s OWN missing-campaign message rather than
+    # bare `ValueError`, so a genuine future bug in `mint_invite` that also
+    # happens to raise `ValueError` fails loudly instead of reading as
+    # "campaign not found" and vanishing into a skip.
     try:
         return identity.mint_invite(session, slug=slug, inviter=inviter)
-    except ValueError:
+    except ValueError as bad:
+        if f"no campaign {slug!r}" not in str(bad):
+            raise
         pytest.skip(f"campaign {slug!r} is not in this database")
 
 
 @pytest.mark.neo4j
-def test_an_invite_names_the_table_and_no_book(clean_accounts):
+def test_an_invite_names_the_table_and_no_book(clean_accounts, invite_table):
     with neo4j_session() as session:
-        code = _mint_or_skip(session, slug="p13-home", inviter="Chris")
+        code = _mint_or_skip(session, slug=invite_table, inviter="Chris")
     client = TestClient(app)
 
     # Readable with NO credential at all -- that is the whole point.
@@ -270,7 +316,7 @@ def test_an_invite_names_the_table_and_no_book(clean_accounts):
     assert seen.status_code == 200
     body = seen.json()
     assert body["inviter"] == "Chris"
-    assert body["campaign"] == "p13-home"
+    assert body["campaign"] == invite_table
     # Nothing else. A leaked code must not be a reading licence.
     assert set(body) == {"campaign", "campaign_name", "inviter"}
 
@@ -282,11 +328,11 @@ def test_an_unknown_code_is_404_not_500(clean_accounts):
 
 
 @pytest.mark.neo4j
-def test_accepting_an_invite_creates_an_account_and_seats_it(clean_accounts):
+def test_accepting_an_invite_creates_an_account_and_seats_it(clean_accounts, invite_table):
     from backend.campaign import roles
 
     with neo4j_session() as session:
-        code = _mint_or_skip(session, slug="p13-home", inviter="Chris")
+        code = _mint_or_skip(session, slug=invite_table, inviter="Chris")
     client = TestClient(app)
 
     taken = client.post(
@@ -297,16 +343,16 @@ def test_accepting_an_invite_creates_an_account_and_seats_it(clean_accounts):
     token = taken.json()["token"]
 
     with neo4j_session() as session:
-        assert roles.role_of(session, slug="p13-home", reader="test-m@example.com") == "player"
+        assert roles.role_of(session, slug=invite_table, reader="test-m@example.com") == "player"
     assert client.get(
         "/api/table/books", headers={"Authorization": f"Bearer {token}"}
     ).status_code == 200
 
 
 @pytest.mark.neo4j
-def test_a_code_is_spent_once(clean_accounts):
+def test_a_code_is_spent_once(clean_accounts, invite_table):
     with neo4j_session() as session:
-        code = _mint_or_skip(session, slug="p13-home", inviter="Chris")
+        code = _mint_or_skip(session, slug=invite_table, inviter="Chris")
     client = TestClient(app)
     first = client.post(
         f"/invite/{code}/accept", json={"email": "test-n@example.com", "password": PASSWORD}

@@ -93,10 +93,15 @@ def read_invite(code: str) -> dict:
 
 @router.post("/invite/{code}/accept")
 def accept_invite(code: str, body: Credentials) -> dict:
+    # ONE TRANSACTION, NOT A BARE SESSION -- see `identity.redeem_invite`.
+    # `execute_write` rolls the whole thing back on any exception, which is
+    # what lets the claim happen first without burning a code on a bad email.
     with neo4j_session() as session:
         try:
-            token = identity.redeem_invite(
-                session, code=code, email=body.email, password=body.password
+            token = session.execute_write(
+                lambda tx: identity.redeem_invite(
+                    tx, code=code, email=body.email, password=body.password
+                )
             )
         except identity.InviteSpent:
             raise HTTPException(status_code=410, detail="that invitation has been used")
