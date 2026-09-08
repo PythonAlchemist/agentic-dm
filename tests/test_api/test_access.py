@@ -127,3 +127,81 @@ def test_with_neither_kind_configured_the_gate_stays_open(monkeypatch):
     monkeypatch.setattr(settings, "access_tokens", "")
     monkeypatch.setattr(auth, "_ACCOUNTS_EXIST", False)
     assert not auth.gated()
+
+
+def test_an_accounts_flag_alone_closes_the_gate_without_a_real_account(monkeypatch):
+    # `test_an_account_alone_closes_the_gate` above proves this end to end,
+    # but it is neo4j-marked and therefore deselected from the default
+    # `-m "not neo4j"` run. The rule it pins -- accounts alone close the
+    # gate -- has to be checked on every run, not only when Neo4j happens to
+    # be up, so this asserts it with the flag set by hand and no graph at all.
+    monkeypatch.setattr(settings, "access_tokens", "")
+    monkeypatch.setattr(auth, "_ACCOUNTS_EXIST", True)
+    client = TestClient(app)
+    assert client.get("/api/table/books").status_code == 401
+
+
+def test_a_failed_priming_attempt_leaves_the_cache_alone(monkeypatch):
+    # `prime_account_cache` leaving `_ACCOUNTS_EXIST` untouched on failure is
+    # only a safe default once something has already set it correctly. On a
+    # cache that has never primed, "leave it alone" IS "say no accounts
+    # exist" -- which is exactly the bug: pinned directly, no HTTP involved.
+    monkeypatch.setattr(auth, "_ACCOUNTS_EXIST", False)
+    monkeypatch.setattr(auth, "_PRIMED", False)
+
+    def boom():
+        raise RuntimeError("graph is down")
+
+    monkeypatch.setattr("backend.core.database.read_only_session", boom)
+    auth.prime_account_cache()
+    assert auth._ACCOUNTS_EXIST is False
+    assert auth._PRIMED is False
+
+
+def test_gated_retries_priming_once_the_graph_recovers(monkeypatch):
+    # The property this whole fix exists for: a boot that raced Neo4j must
+    # close the moment the graph answers, not stay open for the rest of the
+    # process. The graph itself is faked throughout, so this runs without
+    # `-m neo4j` and lands in the default CI sweep.
+    monkeypatch.setattr(settings, "access_tokens", "")
+    monkeypatch.setattr(auth, "_ACCOUNTS_EXIST", False)
+    monkeypatch.setattr(auth, "_PRIMED", False)
+    monkeypatch.setattr(auth, "_LAST_PRIME_ATTEMPT", 0.0)
+
+    clock = {"t": 1_000.0}
+    monkeypatch.setattr(auth.time, "monotonic", lambda: clock["t"])
+
+    calls = {"n": 0}
+
+    class _FakeSession:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def flaky_read_only_session():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("graph is down")
+        return _FakeSession()
+
+    monkeypatch.setattr("backend.core.database.read_only_session", flaky_read_only_session)
+    monkeypatch.setattr("backend.campaign.identity.account_count", lambda tx: 1)
+
+    # The graph is down. Priming fails, and with nothing else configured the
+    # gate stays open -- the honest answer to a question it cannot yet answer.
+    assert not auth.gated()
+    assert auth._PRIMED is False
+    assert calls["n"] == 1
+
+    # Immediately again: still inside the retry window, so no second attempt
+    # is spent on an outage that has not had time to change.
+    assert not auth.gated()
+    assert calls["n"] == 1
+
+    # The graph recovers, and enough time passes for a retry to be due.
+    clock["t"] += auth._PRIME_RETRY_SECONDS + 1
+    assert auth.gated()
+    assert auth._PRIMED is True
+    assert calls["n"] == 2

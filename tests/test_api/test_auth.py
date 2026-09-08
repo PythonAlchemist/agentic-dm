@@ -46,6 +46,12 @@ def open_(monkeypatch):
     # precondition -- open means open, on BOTH kinds of credential -- should
     # not depend on a fixture defined somewhere else to be true.
     monkeypatch.setattr(auth, "_ACCOUNTS_EXIST", False)
+    # `_PRIMED` PINNED ALONGSIDE IT. `gated()` reprimes from the graph whenever
+    # `_PRIMED` is `False`, which would make this fixture's "no accounts"
+    # claim a live query against the test database rather than the fact
+    # this file asserts -- and, worse, one that could overwrite the line
+    # above with whatever that database happens to hold.
+    monkeypatch.setattr(auth, "_PRIMED", True)
     return TestClient(app)
 
 

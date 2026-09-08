@@ -26,11 +26,15 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import secrets
+import time
 
 from fastapi import Header, HTTPException
 
 from backend.core.config import settings
+
+logger = logging.getLogger(__name__)
 
 #: Paths that answer before the gate. `/health` so a platform can tell whether
 #: the process is up without holding a credential, and the docs so a reader
@@ -128,6 +132,31 @@ def identify(token: str) -> str:
 #: why registration goes through `note_account_created`.
 _ACCOUNTS_EXIST = False
 
+#: Whether `_ACCOUNTS_EXIST` has ever been read from the graph successfully.
+#: FALSE MEANS "DON'T KNOW," NOT "NO" -- `gated()` treats an unprimed cache as
+#: something to retry, not something to trust. Before this flag existed, a
+#: boot that raced Neo4j (container ordering, a cold start, a rolling restart)
+#: left `_ACCOUNTS_EXIST` at its `False` default and NOTHING EVER TOUCHED IT
+#: AGAIN except a fresh registration or a fresh process -- so an
+#: accounts-only deployment that lost that race came up wide open and stayed
+#: that way, silently, for the rest of its life.
+_PRIMED = False
+
+#: `time.monotonic()` at the last priming attempt, successful or not.
+#: MONOTONIC, NOT WALL CLOCK -- an NTP correction or a DST change moving the
+#: wall clock backward would let a retry fire immediately forever; monotonic
+#: only ever moves forward, so the window it measures is real elapsed time.
+_LAST_PRIME_ATTEMPT = 0.0
+
+#: How long a failed (or never-made) priming attempt is trusted before
+#: `gated()` tries again. Short enough that a graph coming back is noticed
+#: within one blip of downtime; long enough that a persistent outage costs a
+#: trickle of retries rather than a graph round-trip on every request. A
+#: persistent outage cannot leak book text regardless of this number -- every
+#: `/api` route that would needs the same graph this does, and is down
+#: alongside it.
+_PRIME_RETRY_SECONDS = 5.0
+
 
 def note_account_created() -> None:
     """Called after a successful registration, so the gate closes at once."""
@@ -136,17 +165,36 @@ def note_account_created() -> None:
 
 
 def prime_account_cache() -> None:
-    """Read once at startup. Failure to reach the graph leaves the flag alone
-    rather than opening the gate."""
-    global _ACCOUNTS_EXIST
+    """Read `_ACCOUNTS_EXIST` from the graph, and remember whether it worked.
+
+    UNKNOWN IS RETRIED, NOT TRUSTED. Trying once and leaving the flag alone on
+    failure is safe for a flag that was already `True` -- but at startup the
+    flag has never been anything but its `False` default, so "leave it alone"
+    on the FIRST attempt is indistinguishable from declaring the deployment
+    open. `_PRIMED` records whether an attempt has ever actually succeeded,
+    and `gated()` keeps retrying, rate-limited, until one does -- so a boot
+    race against Neo4j closes the moment the graph answers rather than for
+    the rest of the process's life.
+
+    A GRAPH-DOWN DEPLOYMENT CANNOT SERVE BOOK TEXT EITHER WAY -- every `/api`
+    route that would needs the same graph this does -- so what this closes is
+    not "exposure while Neo4j is down," it is "exposure for however long after
+    Neo4j comes back nobody happened to retry."
+
+    THE EXCEPTION IS LOGGED, NOT SWALLOWED. The only signal an operator used
+    to get was a startup line reading `accounts: False`, which says "no
+    accounts" when what actually happened is "could not tell."
+    """
+    global _ACCOUNTS_EXIST, _PRIMED
     try:
         from backend.campaign import identity
         from backend.core.database import read_only_session
 
         with read_only_session() as session:
             _ACCOUNTS_EXIST = identity.account_count(session) > 0
+        _PRIMED = True
     except Exception:
-        pass
+        logger.exception("could not read the account count from the graph; will retry")
 
 
 def gated() -> bool:
@@ -157,8 +205,23 @@ def gated() -> bool:
     tokens is one nobody can reach, because the frontend has none to send --
     stops being true the moment a person can register. Accounts alone must
     close the gate, or adding logins would open the books.
+
+    CHEAPEST CHECK FIRST, THEN A RATE-LIMITED RETRY OF THE EXPENSIVE ONE. The
+    environment compare is free; the account flag might not be known yet, so
+    when it isn't this reprimes -- at most once every `_PRIME_RETRY_SECONDS`,
+    since `gated()` runs on every request under `ReaderGate` and a graph
+    round-trip on every single one of them is not a price a security check
+    should charge the whole API.
     """
-    return bool(readers()) or _ACCOUNTS_EXIST
+    global _LAST_PRIME_ATTEMPT
+    if readers():
+        return True
+    if not _PRIMED:
+        now = time.monotonic()
+        if now - _LAST_PRIME_ATTEMPT >= _PRIME_RETRY_SECONDS:
+            _LAST_PRIME_ATTEMPT = now
+            prime_account_cache()
+    return _ACCOUNTS_EXIST
 
 
 def reader_of(request) -> str:
@@ -178,14 +241,18 @@ def reader_of(request) -> str:
 def require_reader(authorization: str = Header(default="")) -> str:
     """A FastAPI dependency: the caller's name, or 401.
 
-    OPEN WHEN NO TOKENS ARE CONFIGURED, which is what makes local development
-    and the test suite work unchanged -- and is safe only because a deployment
-    that forgets to set them is a deployment nobody can reach anyway, since the
-    frontend would have no token to send either. `main` says so at startup
-    rather than leaving it to be discovered.
+    OPEN WHEN NEITHER CREDENTIAL KIND IS CONFIGURED -- branches on `gated()`,
+    not on `readers()` alone. That used to be safe because a deployment which
+    forgets `ACCESS_TOKENS` is one nobody can reach, since the frontend would
+    have no token to send either; the argument stops holding the moment an
+    account can be registered, and this dependency would otherwise stay
+    dormant-open next to a `ReaderGate` that had already closed. No route uses
+    it today, which is exactly why it must not disagree with `ReaderGate`
+    about what "open" means -- the day a route does use it, it inherits
+    whichever answer is wrong.
     """
-    if not readers():
-        return "anyone (no tokens configured)"
+    if not gated():
+        return "anyone (no tokens or accounts configured)"
     scheme, _, token = authorization.partition(" ")
     if scheme.lower() != "bearer" or not token:
         raise HTTPException(

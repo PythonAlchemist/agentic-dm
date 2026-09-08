@@ -17,5 +17,17 @@ def _accounts_do_not_leak_between_tests(monkeypatch):
     proving every `/api` route refuses an anonymous caller when nothing is
     configured -- would fail depending on run order alone. A flaky security
     tripwire is worse than the bug it exists to catch.
+
+    `_PRIMED` IS RESET ALONGSIDE IT, AND FOR THE SAME REASON. `gated()` reprimes
+    itself from the graph whenever `_PRIMED` is `False`, which is exactly what
+    lets a boot race against Neo4j heal once the graph answers -- but it means
+    an unprimed flag left over from a previous test would make THIS test's
+    `gated()` call perform a real read against the test database and overwrite
+    whatever `_ACCOUNTS_EXIST` this test just set, independent of run order.
+    Pinning `_PRIMED` to `True` here says "the cache is already known good" so
+    tests that set `_ACCOUNTS_EXIST` by hand are trusted rather than raced by
+    a live query. A test of the priming/retry behaviour itself overrides this
+    back to `False` on purpose -- see `test_access.py`.
     """
     monkeypatch.setattr(auth, "_ACCOUNTS_EXIST", False)
+    monkeypatch.setattr(auth, "_PRIMED", True)
