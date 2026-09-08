@@ -9,7 +9,31 @@
  * they are exactly what a rewrite loses if nobody is watching for it.
  */
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? 'http://127.0.0.1:8000/api'
+/**
+ * Where the backend is, from wherever this page was opened.
+ *
+ * DERIVED RATHER THAN CONFIGURED, because the answer depends on who is asking.
+ * The DM opens `localhost:3000` and the API is on `localhost`; a player opens
+ * `192.168.1.x:3000` on their phone and the API is on that same address. A
+ * single baked-in host is wrong for one of them, and wrong in the worst way:
+ * the page renders, then every request fails against a machine that is not
+ * serving anything. Reading the host off the URL the browser already followed
+ * makes both cases correct with nothing to keep in sync.
+ *
+ * `NEXT_PUBLIC_API_BASE` still wins, and a real deployment sets it -- there the
+ * API is a different host entirely and cannot be guessed from the page's own.
+ *
+ * THE SERVER BRANCH IS A PLACEHOLDER, NOT A FALLBACK. Client components are
+ * prerendered on the server, so this module is evaluated once with no `window`;
+ * that copy of the value is never used, because every call below runs from an
+ * effect or an event handler in the browser, where the module is evaluated
+ * again with a real location.
+ */
+const API_BASE =
+  process.env.NEXT_PUBLIC_API_BASE ??
+  (typeof window === 'undefined'
+    ? 'http://127.0.0.1:8000/api'
+    : `${window.location.protocol}//${window.location.hostname}:8000/api`)
 
 /**
  * The reader token, and the single door every request goes through.

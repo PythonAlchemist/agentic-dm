@@ -10,6 +10,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 function withStorage() {
   const store = new Map<string, string>()
   vi.stubGlobal('window', {
+    // `api` reads the backend's host off the page's own on import, so a fake
+    // browser needs a location as much as it needs storage. A real one always
+    // has both; a stub with only storage is a shape no browser ever presents.
+    location: { protocol: 'http:', hostname: 'localhost' },
     localStorage: {
       getItem: (k: string) => store.get(k) ?? null,
       setItem: (k: string, v: string) => void store.set(k, v),
