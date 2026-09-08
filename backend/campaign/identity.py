@@ -9,6 +9,8 @@ no campaign property and never will.
 
 from __future__ import annotations
 
+import secrets
+
 from backend.api import accounts
 from backend.api.auth import fingerprint
 
@@ -26,6 +28,14 @@ SET_TOKEN = "MATCH (a:Account {email: $email}) SET a.token_fp = $token_fp RETURN
 BY_TOKEN = "MATCH (a:Account {token_fp: $token_fp}) RETURN a.email AS email"
 
 COUNT = "MATCH (a:Account) RETURN count(a) AS n"
+
+#: A real hash of a password nobody knows, computed once at import so an
+#: unknown-email login still pays scrypt's ~50ms. Task 4's 401 reads the same
+#: for "no such account" and "wrong password" precisely so a stranger cannot
+#: learn who has an account here; a faster reply on one branch would leak that
+#: fact through timing even with identical response bodies, so both branches
+#: must call `verify_password` no matter which one the row search took.
+_DUMMY_HASH = accounts.hash_password(secrets.token_hex(32))
 
 
 class EmailTaken(ValueError):
@@ -66,10 +76,18 @@ def authenticate(tx, *, email: str, password: str) -> str:
     A NEW TOKEN ON EVERY LOGIN, replacing the last. One live credential per
     account means signing in on a new machine ends the old session, which is
     the behaviour a person expects from "log in everywhere else out".
+
+    `verify_password` RUNS ON EVERY CALL, unknown email included, against
+    `_DUMMY_HASH` when there is no row. Short-circuiting on a missing row
+    would make "no such account" answer faster than "wrong password for a
+    real one," and that timing gap is an enumeration oracle by itself --
+    see `_DUMMY_HASH`.
     """
     email = _normalise(email)
     row = tx.run(FIND, {"email": email}).single()
-    if not row or not accounts.verify_password(password, row["pw_hash"] or ""):
+    stored = (row["pw_hash"] if row else None) or _DUMMY_HASH
+    verified = accounts.verify_password(password, stored)
+    if row is None or not verified:
         return ""
     token = accounts.mint_account_token()
     tx.run(SET_TOKEN, {"email": email, "token_fp": fingerprint(token)})

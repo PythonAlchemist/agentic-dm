@@ -2,7 +2,7 @@
 
 import pytest
 
-from backend.api import auth
+from backend.api import accounts, auth
 from backend.campaign import identity
 from backend.core.database import neo4j_session
 
@@ -59,6 +59,25 @@ def test_an_unknown_email_authenticates_to_nothing(clean_accounts):
             session, email="test-nobody@example.com", password=PASSWORD
         )
         assert nobody == ""
+
+
+@pytest.mark.neo4j
+def test_an_unknown_email_still_pays_for_a_password_check(clean_accounts, monkeypatch):
+    # No short-circuit on a missing row: skipping the hash comparison here
+    # would make "no such account" answer faster than "wrong password for a
+    # real one," which is an enumeration oracle by timing alone.
+    calls = []
+    real_verify = accounts.verify_password
+
+    def spy(password, stored):
+        calls.append((password, stored))
+        return real_verify(password, stored)
+
+    monkeypatch.setattr(accounts, "verify_password", spy)
+    with neo4j_session() as session:
+        identity.authenticate(session, email="test-nobody@example.com", password=PASSWORD)
+    assert len(calls) == 1
+    assert calls[0][0] == PASSWORD
 
 
 @pytest.mark.neo4j
