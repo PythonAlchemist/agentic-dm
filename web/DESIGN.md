@@ -4,8 +4,11 @@ One promise: a reader can always tell what the published book says from what a m
 invented. A hue names a SOURCE (`web/src/lib/palette.ts`); nothing else may borrow it;
 chrome is carried by contrast alone. Everything below serves that.
 
-Dark only, for now (see §7). All ratios are WCAG contrast against **ground `#131110`**
-and **surface `#1c1917`**, computed, not estimated.
+Light, as of the Daylight port (see §7 — the gate this document set has been met).
+All ratios are WCAG contrast against **ground `#f4efe7`**, **surface `#faf7f2`** and
+**overlay `#ffffff`**, computed, not estimated. On paper the overlay is the strict
+case: the body wash runs the ground up into white, and the brightest point is the
+worst case for dark text.
 
 ---
 
@@ -69,23 +72,25 @@ Replace the `:root`/`@theme` block in `src/app/globals.css` with:
 
 ```css
 @theme {
-  /* Ground ladder — elevation is lightness, never shadow. */
-  --color-ground:   #131110;  /* page */
-  --color-surface:  #1c1917;  /* panel, card        1.08:1 vs ground */
-  --color-overlay:  #262220;  /* popover, menu      1.19 / 1.11 */
-  --color-line:     #2e2a24;  /* hairline rules     1.32 / 1.23 */
+  /* Ground ladder — elevation is lightness, running upward into white. */
+  --color-ground:   #f4efe7;  /* page */
+  --color-surface:  #faf7f2;  /* panel, card        1.07:1 vs ground */
+  --color-overlay:  #ffffff;  /* popover, menu      1.15 / 1.07 */
+  --color-line:     #e6e0d6;  /* hairline rules     1.15 / 1.07 */
 
-  /* Ink ladder — three text roles, assigned, not accidental. */
-  --color-ink:       #eae6df; /* primary text      15.14 / 14.06 */
-  --color-ink-dim:   #a89f93; /* secondary text     7.21 /  6.70 */
-  --color-ink-faint: #8a8175; /* meta, timestamps   4.91 /  4.56 */
-  --color-chrome:    #f4f0e8; /* focus ring, primary fill  16.57 / 15.39 */
+  /* Ink ladder — three text roles, assigned, not accidental.
+     Ratios are ground / surface / overlay; overlay is the strict case. */
+  --color-ink:       #1c1917; /* primary text      15.28 / 16.37 / 17.49 */
+  --color-ink-dim:   #534e46; /* secondary text     7.21 /  7.72 /  8.25 */
+  --color-ink-faint: #726a5f; /* meta, timestamps   4.65 /  4.98 /  5.33 */
+  --color-chrome:    #1c1917; /* focus ring, primary fill  15.28 / 17.49 */
 
-  /* THE FOUR SOURCES. Nothing else may use these (palette.ts is the contract). */
-  --color-book:     #6ee7b7;  /* the published book       12.35 / 11.47 */
-  --color-yours:    #fde68a;  /* written for this campaign 15.12 / 14.04 */
-  --color-table:    #7dd3fc;  /* said at the table         11.29 / 10.49 */
-  --color-invented: #fda4af;  /* the model supplied it      9.96 /  9.25 */
+  /* THE FOUR SOURCES, ON PAPER. Nothing else may use these (palette.ts is
+     the contract). A second searched set — not the dark hues lightened. */
+  --color-book:     #11767e;  /* the published book        4.68 / 5.02 / 5.36 */
+  --color-yours:    #b74d01;  /* written for this campaign 4.50 / 4.82 / 5.15 */
+  --color-table:    #0866d9;  /* said at the table         4.69 / 5.02 / 5.37 */
+  --color-invented: #b1438b;  /* the model supplied it     4.54 / 4.86 / 5.19 */
 
   --radius-md: 6px;           /* the one radius (§5) */
 
@@ -111,7 +116,7 @@ Replace the `:root`/`@theme` block in `src/app/globals.css` with:
 ```css
 body {
   background:
-    radial-gradient(80rem 40rem at 50% -10rem, rgb(234 230 223 / 0.04), transparent 70%),
+    radial-gradient(64rem 32rem at 50% -6rem, rgb(255 255 255 / 0.8), transparent 72%),
     var(--color-ground);
   color: var(--color-ink);
   font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
@@ -143,14 +148,15 @@ ladder** — never a hue, never a shadow. Exact values:
 | State | Treatment | Resolved on ground / surface |
 |---|---|---|
 | rest | transparent bg; text `ink-dim` (rows, nav) or `ink` (content) | — |
-| hover | bg `rgb(234 230 223 / 0.05)`; text steps up one (dim→ink) | `#1e1c1a` / `#262321` |
-| selected | bg `rgb(234 230 223 / 0.09)`; text `ink`; `font-weight: 500` | `#262423` / `#2f2b29` |
-| focus-visible | `outline: 1.5px solid var(--color-chrome); outline-offset: 1px` | ring 16.57:1 vs ground |
-| primary action | bg `chrome`, text `ground` (16.57:1), weight 500; hover bg `#fffdf8`; disabled opacity 40% | **once per screen** |
+| hover | bg `rgb(28 25 23 / 0.05)`; text steps up one (dim→ink) | `#e9e4dd` / `#efece7` |
+| selected | bg `rgb(28 25 23 / 0.09)`; text `ink`; `font-weight: 500` | `#e1dcd4` / `#e6e3de` |
+| focus-visible | `outline: 1.5px solid var(--color-chrome); outline-offset: 1px` | ring 15.28:1 vs ground |
+| primary action | bg `chrome`, text `ground` (15.28:1), weight 500; hover bg `#2e2926`; disabled opacity 40% | **once per screen** |
 | grip / divider | rest `line`; hover `ink-faint` | — |
 
 The hover and selected fills are ink-toned alpha so they warm both ground and surface
-consistently — define them once as utilities (`.chrome-hover`, `.chrome-selected`) or
+consistently — on paper the same alphas settle a row into the page rather than lifting
+it out of the dark, which is the ladder inverting, not changing — define them once as utilities (`.chrome-hover`, `.chrome-selected`) or
 inline arbitrary values; do not hand-pick per-surface hexes. Selection is *always*
 fill + weight, never colour. `CHROME` in `palette.ts` is rewritten to exactly these
 five entries.
@@ -250,18 +256,45 @@ Reliability stays off this axis (palette.ts): ⚠ + ink-dim, no hue, ever.
 
 ---
 
-## 7. Light theme: not today
+## 7. Light theme: shipped
 
-Deferred, with a defined gate — not rejected. The measurements decide it: all four
-source hues fail 3:1 on cream (book 2.31, yours 1.52, table 1.52, invented 1.72), so
-a light theme requires a **second full set of source hues**; B's darkened paper
-variants (4.87–6.31:1) are the approved starting candidates, but they have not been
-CVD-simulated, and every pitch that moved a hue un-measured made the promise weaker.
-B's argument (players at noon on phones) is real and wins eventually. Gate to ship:
-the light source set passes ≥4.5:1 on paper **and** worst-pair dE ≥ the incumbent's
-29.9/35.0 under the same simulation, and every component reads tokens (no hardcoded
-neutrals — which this spec's migration accomplishes as a side effect). Until then the
-product is dark always, as `globals.css` already states.
+**The gate this section set has been met, and the theme has shipped.** For the record,
+the gate was: the light source set passes ≥4.5:1 on paper **and** worst-pair dE ≥ the
+incumbent's 29.9/35.0 under the same simulation, and every component reads tokens.
+
+Measured, against exactly that:
+
+| Gate | Required | Daylight |
+|---|---|---|
+| contrast on paper | ≥ 4.5:1 | **4.50 – 5.37** (all four, on all three ground steps) |
+| worst pair, deuteranopia | ≥ 29.9 | **42.6** (yours/invented) |
+| worst pair, protanopia | ≥ 35.0 | **42.2** (book/invented) |
+| components read tokens | no hardcoded neutrals | met by the §8 migration |
+
+The hues are a **second searched set** (`#11767e` / `#b74d01` / `#0866d9` / `#b1438b`),
+not the dark ones lightened — the dark set fails 3:1 on paper, which is what deferred
+this in the first place. Each keeps its family so nothing has to be re-learned.
+
+**What it cost.** On black the sources carried 7.76–9.17. On paper they carry
+4.50–5.37, because a hue still recognisable as green, amber, blue or rose bottoms out
+around 5.4 against this ground before it turns to mud. That is above the floor and
+nowhere near the old headroom: `yours` at 4.50 on ground is the tightest token in the
+product, and darkening the ground breaks it. The consequence is that §6's redundant
+non-colour channels are now load-bearing rather than merely principled — a reader who
+cannot use the hues loses less than a reader on the dark theme did, because the hues
+themselves are doing proportionally less.
+
+**The dark theme is not deleted, it is unshipped.** Its values are in `globals.css`
+history and in the Figma file as a second variable mode (`Dark (original)`), and every
+screen can be flipped to it. Bringing it back is a token swap plus revisiting the
+floors in `hues.test.ts`, which assert light-theme values and say so.
+
+**There is still no brand accent token.** A fifth hue was searched for; the best
+tasteful candidate reached only dE 28.0 against the four sources, because the wheel is
+full at green/amber/blue/rose. An accent (`#7a1f3d`) exists for brand surfaces — logo,
+marketing, landing — and lives in Figma until there is a surface to put it on. It is
+deliberately absent from `globals.css`: a token here would be borrowed by a component
+within the week, and then a hue would be naming something other than a source.
 
 ---
 

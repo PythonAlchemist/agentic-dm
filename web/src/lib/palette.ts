@@ -20,20 +20,24 @@
  * unverified" is a claim about RELIABILITY, on a different axis from where a
  * sentence came from. It carries a ⚠ and muted text: the glyph is the signal.
  *
- * THE HUES WERE RETUNED, AFTER A MEASUREMENT ERROR WAS FOUND. Three designers
- * independently moved one "for colour blindness" and all three were overruled
- * on a simulation that had been run against the wrong colours — emerald-500 and
- * amber-400, while the product was painted in emerald-300 and amber-200.
+ * THE HUES ARE SEARCHED, NOT PICKED, and they have been searched twice. The
+ * first time was a correction: three designers independently moved one "for
+ * colour blindness" and all three were overruled on a simulation run against
+ * the wrong colours — emerald-500 and amber-400, while the product was painted
+ * in emerald-300 and amber-200. Measured properly, what shipped had a worst
+ * pair of dE 8.8 under deuteranopia: YOURS against INVENTED, the DM's own
+ * material and a model's invention, one shade apart in the same hue.
  *
- * Measured properly, what shipped had a worst pair of dE 8.8 under
- * deuteranopia: YOURS against INVENTED. Amber and rose collapsed into each
- * other — the DM's own material and a model's invention, which are the two
- * this file exists to keep apart, and one shade apart in the same hue was
- * exactly the defect its opening paragraph describes.
+ * The second time was the move to paper. A light theme could not reuse the
+ * dark hues — all four failed 3:1 on a paper ground — so it got its own
+ * searched set, tuned for this ground under both common colour blindnesses.
+ * Worst pair dE 42.2; every pair clears 36.
  *
- * The values now are searched, not picked: each source keeps its family, and
- * lightness and chroma are tuned for the ground under both common colour
- * blindnesses. Worst pair dE 36.2; every pair clears 36.
+ * AND THE TRADE IS REAL. On black these carried 7.76–9.17 against their
+ * ground. On paper they carry 4.50–5.37, because hues still recognisable as
+ * green, amber, blue and rose cannot go darker without turning to mud. Above
+ * the 4.5 floor, with none of the old headroom — which is why the redundant
+ * channels below are load-bearing now rather than merely principled.
  *
  * WHICH IS WHY HUE NEVER WORKS ALONE. Every source is marked by hue AND a
  * redundant channel, and book and table differ in KIND: the book's words are
@@ -83,9 +87,14 @@ export type Source = keyof typeof SOURCE
 /** Chrome: contrast, never hue.
  *
  *  THE LADDER IS THE WHOLE ANSWER to why a product with no accent colour looks
- *  unfinished. Interactivity is lightness over the ground ladder, applied
+ *  unfinished. Interactivity is a step of ink over the ground ladder, applied
  *  consistently: hover lifts, selection lifts further and adds weight, focus
  *  rings in `chrome`, and exactly one primary action per screen is filled.
+ *
+ *  ON PAPER THE LADDER RUNS DOWNWARD. The alphas in `globals.css` did not
+ *  change; the ink they are made of did, so the same 5% and 9% that lifted a
+ *  row out of black now settle it into the page. `primary` inverts with it:
+ *  the filled action is ink on paper rather than paper on ink.
  */
 export const CHROME = {
   /** A row or tab that responds to the pointer. */
@@ -94,7 +103,7 @@ export const CHROME = {
   selected: 'chrome-selected',
   /** The one action a screen is for. Once per screen. */
   primary:
-    'bg-chrome text-ground font-medium hover:bg-[#fffdf8] transition-colors disabled:opacity-40',
+    'bg-chrome text-ground font-medium hover:bg-[#2e2926] transition-colors disabled:opacity-40',
   /** A panel that catches the light from above, instead of a shadow. */
   lit: 'bg-surface lit',
   /** A draggable divider under the cursor. */

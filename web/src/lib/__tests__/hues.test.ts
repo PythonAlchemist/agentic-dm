@@ -59,17 +59,46 @@ const distance = (a: number[], b: number[]) => {
   return Math.hypot(l1 - l2, a1 - a2, b1 - b2)
 }
 
+const luminance = (c: number[]) =>
+  0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2])
+
 const contrast = (a: number[], b: number[]) => {
-  const l = (c: number[]) => 0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2])
-  const [hi, lo] = [l(a), l(b)].sort((x, y) => y - x)
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
   return (hi + 0.05) / (lo + 0.05)
 }
 
 const SOURCES = ['book', 'yours', 'table', 'invented'] as const
 
-/** The floor the searched palette clears with room to spare. Below about 20 a
- *  pair starts reading as one colour; the palette this replaced sat at 8.8. */
-const FLOOR = 25
+/** Every surface a source or a word can land on.
+ *
+ *  `overlay` IS THE STRICT CASE, and only since the move to paper. The body
+ *  wash runs the ground up into white at the top of the page, and on paper the
+ *  brightest point is the WORST case for dark text — the exact inverse of the
+ *  dark theme, where the wash could only ever help. Measuring the ground alone
+ *  would pass a token that fails where the page is brightest.
+ */
+const SURFACES = ['ground', 'surface', 'overlay'] as const
+
+/** The separation floor, unchanged by the theme. Below about 20 a pair starts
+ *  reading as one colour; the palette this replaced sat at 8.8, and the paper
+ *  set measures 42.2. */
+const SEPARATION = 25
+
+/** The contrast floor — and the one number the move to paper cost.
+ *
+ *  THIS ASSERTION USED TO BE `> 7`. On a near-black ground the four sources
+ *  carried 7.76–9.17 and cleared it with room to spare. Paper cannot: a hue
+ *  still recognisable as green, amber, blue or rose bottoms out around 5.4
+ *  against this ground before it turns to mud. The floor is now WCAG AA for
+ *  normal text and the shipped tokens sit at 4.50–5.37 — above it, with none
+ *  of the old headroom. `yours` at 4.50 on ground is the tightest token in the
+ *  product.
+ *
+ *  LOWERING THIS AGAIN IS NOT A FIX. It is the whole trade of the light theme,
+ *  written down once so the next person meets it deliberately. If a token
+ *  fails, move the token.
+ */
+const TEXT_FLOOR = 4.5
 
 describe('the four source hues', () => {
   it('every pair stays apart under deuteranopia and protanopia', () => {
@@ -80,22 +109,49 @@ describe('the four source hues', () => {
           expect(
             d,
             `${SOURCES[i]} vs ${SOURCES[j]} under ${kind}anopia is dE ${d.toFixed(1)}`,
-          ).toBeGreaterThan(FLOOR)
+          ).toBeGreaterThan(SEPARATION)
         }
       }
     }
   })
 
-  it('each one is readable on both grounds', () => {
+  it('each one is readable on every surface it can land on', () => {
     for (const source of SOURCES) {
-      expect(contrast(token(source), token('ground'))).toBeGreaterThan(7)
-      expect(contrast(token(source), token('surface'))).toBeGreaterThan(7)
+      for (const surface of SURFACES) {
+        const c = contrast(token(source), token(surface))
+        expect(c, `${source} on ${surface} is ${c.toFixed(2)}`).toBeGreaterThanOrEqual(TEXT_FLOOR)
+      }
     }
   })
 
-  it('the ink ladder clears the text floor on the surface it sits on', () => {
-    // `ink-faint` is the dimmest thing allowed to carry words.
-    expect(contrast(token('ink-faint'), token('surface'))).toBeGreaterThan(4.5)
-    expect(contrast(token('ink-dim'), token('surface'))).toBeGreaterThan(4.5)
+  it('the ink ladder clears the text floor on every surface', () => {
+    // `ink-faint` is the dimmest thing allowed to carry words. The first paper
+    // draft put it at #7a7266, which measured 4.15 on ground and failed here.
+    for (const ink of ['ink', 'ink-dim', 'ink-faint'] as const) {
+      for (const surface of SURFACES) {
+        const c = contrast(token(ink), token(surface))
+        expect(c, `${ink} on ${surface} is ${c.toFixed(2)}`).toBeGreaterThanOrEqual(TEXT_FLOOR)
+      }
+    }
+  })
+
+  it('the ground ladder still climbs', () => {
+    // Elevation is lightness, and on paper it runs upward into white. Two
+    // steps collapsed in the first draft — surface and overlay were both
+    // #ffffff, which left a popover indistinguishable from the panel under it.
+    const steps = SURFACES.map((s) => luminance(token(s)))
+    for (let i = 1; i < steps.length; i++) {
+      expect(steps[i], `${SURFACES[i]} is not lighter than ${SURFACES[i - 1]}`).toBeGreaterThan(
+        steps[i - 1],
+      )
+    }
+  })
+
+  it('the theme is light, and says so', () => {
+    // A guard, not a preference. Every floor above is written for dark text on
+    // a pale ground; flipping the palette back to dark without revisiting them
+    // would leave the assertions measuring the wrong thing, which is the exact
+    // failure this file was written to catch.
+    expect(luminance(token('ground'))).toBeGreaterThan(luminance(token('ink')))
   })
 })
