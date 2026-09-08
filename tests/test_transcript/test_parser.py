@@ -146,7 +146,10 @@ Travis: I attack with my greatsword!
         assert segment.index == 0
         assert segment.speaker == "DM"
         assert "goblin" in segment.text
-        assert segment.entities == []  # Not populated until NER runs
+        # `entities` is gone with the NER pass that filled it. A parsed
+        # segment is what somebody said and who said it; naming what is in it
+        # is `campaign/transcripts.py`'s job now, through the same matcher the
+        # book goes through.
 
 
 class TestParsedTranscript:

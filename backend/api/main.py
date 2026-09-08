@@ -13,19 +13,7 @@ from backend.api.auth import (
     identify,
     readers,
 )
-from backend.api.routes import (
-    audio,
-    campaign,
-    chat,
-    combat,
-    homebrew,
-    lab,
-    npc_discord,
-    players,
-    shop,
-    table,
-    transcript,
-)
+from backend.api.routes import homebrew, lab, table
 from backend.core.config import settings
 
 
@@ -85,6 +73,11 @@ class ReaderGate:
             await self.app(scope, receive, send)
             return
 
+        # NO WEBSOCKET ROUTE EXISTS TODAY -- `chat.py` held the only one and
+        # is gone. This branch stays because the gate is raw ASGI precisely so
+        # both scopes look the same to it: the day a socket is added it is
+        # already covered, which is the whole argument for gating here rather
+        # than in a dependency.
         if scope["type"] == "websocket":
             await send({"type": "websocket.close", "code": 1008})
             return
@@ -153,15 +146,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Include routers
-app.include_router(chat.router, prefix="/api/chat", tags=["Chat"])
-app.include_router(campaign.router, prefix="/api/campaign", tags=["Campaign"])
-app.include_router(transcript.router, prefix="/api/transcript", tags=["Transcript"])
-app.include_router(players.router, prefix="/api", tags=["Players"])
-app.include_router(npc_discord.router, prefix="/api", tags=["NPC Discord"])
-app.include_router(combat.router, prefix="/api", tags=["Combat"])
-app.include_router(shop.router, prefix="/api", tags=["Shop"])
-app.include_router(audio.router, prefix="/api/audio", tags=["Audio"])
+# THREE ROUTERS. There were eleven, and seven of them were built on a schema
+# the database does not have -- `entity_type` on 0 of 3,147 entities, 0
+# `BELONGS_TO` edges -- so they answered `[]` convincingly to anyone who asked.
+# `lab` is the research console, `homebrew` the drafting flow, `table` the
+# product's own surface.
 app.include_router(lab.router, prefix="/api/lab", tags=["Agent Lab"])
 app.include_router(homebrew.router, prefix="/api/homebrew", tags=["Homebrew"])
 app.include_router(table.router, prefix="/api/table", tags=["Table"])

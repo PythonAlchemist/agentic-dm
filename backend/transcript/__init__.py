@@ -1,26 +1,18 @@
-"""Transcript processing module for D&D session transcripts.
+"""Reading a session transcript into the shape the graph can take.
 
-This module provides:
-- Parsing of various transcript formats (plain text, JSON, chat logs)
-- Speaker diarization and turn segmentation
-- NER extraction integration
-- Session creation and graph population
+WHAT IS LEFT IS THE PART THAT WAS RIGHT. Detecting Discord from Whisper from
+plain text is real work and this module did it well. The NER pass that used to
+sit on top of it -- writing entities and relationships from four hours of table
+talk -- is gone: `campaign/transcripts.py` records what was said and scans it
+with the same matcher the book goes through, and asserts nothing.
 """
 
-from backend.transcript.models import (
-    ParsedTranscript,
-    TranscriptSegment,
-    Speaker,
-    ProcessingResult,
-)
+from backend.transcript.models import ParsedTranscript, Speaker, TranscriptSegment
 from backend.transcript.parser import TranscriptParser
-from backend.transcript.processor import TranscriptProcessor
 
 __all__ = [
     "ParsedTranscript",
-    "TranscriptSegment",
     "Speaker",
-    "ProcessingResult",
+    "TranscriptSegment",
     "TranscriptParser",
-    "TranscriptProcessor",
 ]

@@ -12,7 +12,6 @@ or this fails.
 import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
-from starlette.routing import WebSocketRoute
 
 from backend.api import auth
 from backend.api.main import app
@@ -70,9 +69,11 @@ def api_paths() -> list[tuple[str, str]]:
 
 #: The one WebSocket the app serves. Spelled out because the OpenAPI document
 #: does not describe it; `test_the_websocket_still_exists` fails if it moves.
-WEBSOCKET_PATH = "/api/chat/ws/{session_id}"
-
-
+# THE WEBSOCKET TEST WENT WITH THE WEBSOCKET. `chat.py` carried the only one
+# and is deleted; a test asserting a route exists cannot be kept honest once
+# the route does not. `ReaderGate` still handles the `websocket` scope, and
+# `main.py` records why -- the day a socket is added it is gated already,
+# rather than the day somebody remembers.
 class TestEveryApiRouteIsGated:
     """The property the deployment rests on, checked exhaustively."""
 
@@ -182,47 +183,6 @@ class TestTokens:
         )
         assert auth.readers() and auth.identify("ok") == "carol"
         assert auth.identify("junk") == ""
-
-
-class TestTheWebsocketIsGatedToo:
-    """The failure mode worth testing is a WebSocket quietly bypassing a gate
-    written for HTTP -- which is why the gate is raw ASGI, where both scopes
-    look the same.
-
-    A VALID TOKEN PASSES, and this class first asserted it did not. That was
-    wrong about the server: what a browser cannot do is SET the header on a
-    handshake, so the route is unreachable from `web/` while gated. That is a
-    client limitation, not a refusal, and nothing in `web/` opens it anyway."""
-
-    def test_the_websocket_still_exists(self):
-        """If the route moves, the gate test below silently tests nothing."""
-        found = []
-
-        def walk(routes):
-            for route in routes or []:
-                if isinstance(route, WebSocketRoute):
-                    found.append(route.path)
-                inner = getattr(route, "original_router", None)
-                if inner is not None:
-                    walk(getattr(inner, "routes", []))
-
-        walk(app.routes)
-        assert any(WEBSOCKET_PATH.endswith(p) for p in found), found
-
-    def test_it_refuses_a_connection_without_a_token(self, gated):
-        with pytest.raises(Exception):
-            with gated.websocket_connect(WEBSOCKET_PATH.replace("{session_id}", "s1")):
-                pass
-
-    def test_it_accepts_a_connection_carrying_one(self, gated):
-        """Proving the refusal above is the GATE and not the route being
-        broken -- without this, a websocket that never connected for unrelated
-        reasons would read as a working gate."""
-        with gated.websocket_connect(
-            WEBSOCKET_PATH.replace("{session_id}", "s1"),
-            headers={"Authorization": f"Bearer {ALICE}"},
-        ) as ws:
-            assert ws is not None
 
 
 class TestAMalformedConfigDoesNotOpenTheGate:

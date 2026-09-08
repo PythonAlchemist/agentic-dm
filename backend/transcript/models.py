@@ -7,7 +7,6 @@ from typing import Optional
 from pydantic import BaseModel, Field
 
 from backend.graph.schema import EntityType
-from backend.ner.models import ExtractedEntity, ExtractedRelationship
 
 
 class SpeakerRole(str, Enum):
@@ -47,8 +46,6 @@ class TranscriptSegment(BaseModel):
     character_name: Optional[str] = None  # Character being played
 
     # Extraction results (populated during processing)
-    entities: list[ExtractedEntity] = Field(default_factory=list)
-    relationships: list[ExtractedRelationship] = Field(default_factory=list)
 
 
 class ParsedTranscript(BaseModel):
@@ -80,49 +77,3 @@ class ParsedTranscript(BaseModel):
     def get_dm_segments(self) -> list[TranscriptSegment]:
         """Get all DM segments."""
         return [s for s in self.segments if s.speaker_role == SpeakerRole.DM]
-
-
-class ProcessingResult(BaseModel):
-    """Result of processing a transcript."""
-
-    session_id: str  # Created session entity ID
-    session_number: Optional[int] = None
-    campaign_id: Optional[str] = None
-
-    # Statistics
-    segments_processed: int = 0
-    entities_extracted: int = 0
-    entities_created: int = 0
-    relationships_extracted: int = 0
-    relationships_created: int = 0
-
-    # Aggregated extractions
-    all_entities: list[ExtractedEntity] = Field(default_factory=list)
-    all_relationships: list[ExtractedRelationship] = Field(default_factory=list)
-
-    # Entity breakdown by type
-    entity_counts: dict[str, int] = Field(default_factory=dict)
-
-    # Processing metadata
-    processing_time_ms: float = 0.0
-    errors: list[str] = Field(default_factory=list)
-
-    def add_entity(self, entity: ExtractedEntity) -> None:
-        """Add an entity to the result."""
-        self.all_entities.append(entity)
-        type_name = entity.entity_type.value
-        self.entity_counts[type_name] = self.entity_counts.get(type_name, 0) + 1
-
-    def summary(self) -> str:
-        """Generate a summary string."""
-        lines = [
-            f"Session: {self.session_id}",
-            f"Segments processed: {self.segments_processed}",
-            f"Entities extracted: {self.entities_extracted}",
-            f"Relationships extracted: {self.relationships_extracted}",
-            "",
-            "Entity breakdown:",
-        ]
-        for etype, count in sorted(self.entity_counts.items()):
-            lines.append(f"  {etype}: {count}")
-        return "\n".join(lines)
