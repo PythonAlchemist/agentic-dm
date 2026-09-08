@@ -432,7 +432,15 @@ class CloseSessionRequest(BaseModel):
 
 @router.post("/session/close")
 def close_session(http: Request, request: CloseSessionRequest) -> dict:
-    """End the night. The DM's call, like opening it."""
+    """End the night. The DM's call, like opening it.
+
+    A FACT ASSERTED, NEVER INFERRED -- see `sessions.close_session` for the
+    full ruling. Tonight's "we are playing now" has to come from a DM tapping
+    this, not from a guess at a timestamp: the guess is wrong every time a
+    session runs long or a DM forgets to start one, and a wrong answer here
+    strands players in a room that says the table is live when everyone has
+    gone home.
+    """
     guard(http, request.campaign)
     with neo4j_session() as session:
         n = session.execute_write(lambda tx: sessions.close_session(
