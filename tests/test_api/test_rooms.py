@@ -9,6 +9,17 @@ from backend.player import reader
 
 SLUG = "test-rooms-table"
 
+#: Every id this file's tests mint, so the teardown below can delete them by
+#: name rather than by prefix. `tests/conftest.py` opens by describing what
+#: prefix-based cleanup already cost this codebase once -- 573 orphaned nodes
+#: from fixtures that swept by a hand-written prefix and got it wrong -- and a
+#: bare `e-` prefix is exactly that mistake again: nothing scopes it to this
+#: file or this campaign, so it reaches any `:Entity` in a database CI shares
+#: with every other test. Tasks 2 and 3 reuse the `table` fixture and will
+#: mint ids of their own (seated players, items); add those ids to this list
+#: in the file that mints them rather than widening the query.
+MINTED_ENTITY_IDS = ["e-met", "e-unmet", "e-alias", "e-inv", "e-route"]
+
 
 @pytest.fixture
 def table():
@@ -25,17 +36,16 @@ def table():
         # run of `test_the_cast_is_only_what_was_revealed` left `e-unmet`
         # orphaned, and the second run then failed on a uniqueness
         # constraint -- a fixture that only cleans up on the happy path is not
-        # a fixture that cleans up. Every id this file mints uses the `e-`
-        # prefix, which is not a scheme any real entity in this graph uses
-        # (`cos:...`, `hb:<slug>:...`), so sweeping it is safe on the disposable
-        # test instance `tests/conftest.py` already insists on.
+        # a fixture that cleans up. `MINTED_ENTITY_IDS` closes that gap by
+        # naming exactly what to delete, instead of a prefix wide enough to
+        # reach nodes this file never created.
         s.run(
             "MATCH (c:Campaign {slug:$slug}) "
             "OPTIONAL MATCH (c)-[:REVEALED]->(t) "
             "OPTIONAL MATCH (p:Player {campaign:$slug}) "
-            "OPTIONAL MATCH (orphan:Entity) WHERE orphan.id STARTS WITH 'e-' "
+            "OPTIONAL MATCH (orphan:Entity) WHERE orphan.id IN $ids "
             "DETACH DELETE c, t, p, orphan",
-            {"slug": SLUG},
+            {"slug": SLUG, "ids": MINTED_ENTITY_IDS},
         )
 
 
