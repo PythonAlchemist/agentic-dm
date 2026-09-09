@@ -1,6 +1,7 @@
 /**
- * The two calls the rooms need. Thin, but the shape is the contract the rooms
- * are written against, so it is worth pinning.
+ * The cast call. Thin, but the shape is the contract the rooms are written
+ * against -- every field the Cast room reads, `plane` included -- so it is
+ * worth pinning.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -33,6 +34,10 @@ describe('the cast call', () => {
           cast: [{
             id: 'e-1', name: 'the coachman', kind: 'npc',
             as_name: 'the coachman', at_session: 's1', blurb: '', portrait: '',
+            // WHERE THE FIGURE CAME FROM. Not `as_name`: the Cast room draws
+            // its provenance mark from this field, so a fixture without it
+            // pins a payload the room cannot actually read.
+            plane: 'canon',
           }],
         }),
         { status: 200 },
@@ -44,14 +49,22 @@ describe('the cast call', () => {
     expect(got.cast[0].name).toBe('the coachman')
   })
 
-  it('closes a session by naming it, not by guessing which is current', async () => {
-    let body: unknown = null
-    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
-      body = JSON.parse(String(init.body))
-      return new Response(JSON.stringify({ closed: 1 }), { status: 200 })
-    })
+  it('returns the plane the room marks provenance from', async () => {
+    // `plane` joined the payload in the last fix round and this fixture did
+    // not follow it. The Cast room reads exactly this field to decide YOURS,
+    // BOOK or -- when it is empty -- no mark at all.
+    vi.stubGlobal('fetch', async () =>
+      new Response(
+        JSON.stringify({
+          cast: [{
+            id: 'e-1', name: 'Ireena', kind: 'npc', as_name: '',
+            at_session: 's1', blurb: '', portrait: '', plane: 'campaign',
+          }],
+        }),
+        { status: 200 },
+      ))
     const { tableAPI } = await import('@/lib/api')
-    await tableAPI.closeSession('p13-home', 'hb:p13-home:session-4')
-    expect(body).toEqual({ campaign: 'p13-home', session: 'hb:p13-home:session-4' })
+    const got = await tableAPI.cast('p13-home')
+    expect(got.cast[0].plane).toBe('campaign')
   })
 })

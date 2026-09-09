@@ -1136,10 +1136,6 @@ export const tableAPI = {
     return getJSON(`/table/cast?${query({ campaign })}`)
   },
 
-  closeSession(campaign: string, session: string): Promise<{ closed: number }> {
-    return post('/table/session/close', { campaign, session })
-  },
-
   /** `preview` asks for the player's view of a map you run. It cannot ask for
    *  the other direction. */
   /** The atlas. A player sees only maps of places they have been told about
