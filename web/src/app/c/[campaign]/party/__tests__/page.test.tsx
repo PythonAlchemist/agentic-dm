@@ -2,15 +2,21 @@
 /**
  * What the table is carrying, and who is at it.
  */
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
 
 const seats = [
   { reader: 'kira', role: 'player' },
   { reader: 'chris', role: 'dm' },
 ]
+// `holder_id` MATCHES `tableAPI.partyId` -- a non-DM's `/inventory` is always
+// `party_ledger`, so every real row carries the party's own id here. A
+// fixture without it would let the suppressed give button pass by accident.
 const held = [
-  { item_id: 'i1', name: 'wheel-lock key', plane: 'campaign', since_session: 's4', note: '' },
+  {
+    item_id: 'i1', name: 'wheel-lock key', plane: 'campaign', since_session: 's4',
+    note: '', holder_id: 'hb:p13-home:the-party',
+  },
 ]
 
 vi.mock('next/navigation', () => ({ useParams: () => ({ campaign: 'p13-home' }) }))
@@ -46,45 +52,42 @@ describe('the Party room, for a player', () => {
     expect(container.textContent).not.toMatch(/hit points/i)
   })
 
-  it('offers a player the give-back the backend now allows', async () => {
+  // FIX ROUND 2: the round-1 version of this test clicked "give" and picked
+  // "the party" -- but every row here is already the party's, so that click
+  // was a destructive self-move (see the docstring on `TableParty`): it
+  // stamps the row's own open holding closed and reopens it with no
+  // `since_session`, permanently erasing the very cue this room shows. The
+  // control is suppressed for exactly that row shape, so the test now
+  // asserts the suppression instead of exercising the move it prevents.
+  it('does not offer give on a row the party already holds -- which is every row it can show', async () => {
     render(<PartyPage />)
     await waitFor(() => expect(screen.getByText('wheel-lock key')).toBeTruthy())
-    expect(screen.getByRole('button', { name: /give/i })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'give' })).toBeNull()
   })
 
-  // FINDING 4: a button that merely EXISTS proved nothing -- the DM's own
-  // "hand over" button matched this same `/give/i` regex before the role
-  // fork existed at all. This exercises the actual write: click give, choose
-  // the party (the one destination `search={false}` offers), and check what
-  // `tableAPI.give` was actually called with.
-  it('clicking give and choosing the party calls tableAPI.give with the party as the destination', async () => {
+  it("drop is this room's only move, and calls tableAPI.drop with the item and its holder", async () => {
     render(<PartyPage />)
     await waitFor(() => expect(screen.getByText('wheel-lock key')).toBeTruthy())
-
-    fireEvent.click(screen.getByRole('button', { name: 'give' }))
-    const partyOption = await screen.findByRole('button', { name: /the party/i })
-    fireEvent.click(partyOption)
-
+    fireEvent.click(screen.getByRole('button', { name: 'drop' }))
     await waitFor(() =>
-      expect(tableAPI.give).toHaveBeenCalledWith('p13-home', 'i1', 'hb:p13-home:the-party'),
+      expect(tableAPI.drop).toHaveBeenCalledWith('p13-home', 'i1', 'hb:p13-home:the-party'),
     )
-  })
-
-  // The give picker offers exactly one destination, chosen by name, not by
-  // typing a query that could surface something `_may_move` would refuse.
-  it('the give picker has no search box to type a refusable destination into', async () => {
-    render(<PartyPage />)
-    await waitFor(() => expect(screen.getByText('wheel-lock key')).toBeTruthy())
-    fireEvent.click(screen.getByRole('button', { name: 'give' }))
-    await screen.findByRole('button', { name: /the party/i })
-    expect(screen.queryByRole('textbox')).toBeNull()
   })
 })
 
-// FINDING 3: every test above hardcoded `useRuns: () => false`, so nothing
-// ever exercised the fork itself -- `page.tsx:27` could have read
+// FINDING 3 (round 1): every test above hardcoded `useRuns: () => false`, so
+// nothing ever exercised the fork itself -- `page.tsx:27` could have read
 // `runs !== false` and every test above would still pass.
 describe('the Party room, forking on the seat', () => {
+  // NIT (round 2): `@/lib/role` is re-mocked per test below via `doMock`
+  // without ever being restored, so a test appended after this block would
+  // silently inherit whichever value the last one set. `doUnmock` puts the
+  // module back to unmocked once this block is done; nothing here runs
+  // after it, and nothing that does should have to know this block ran.
+  afterAll(() => {
+    vi.doUnmock('@/lib/role')
+  })
+
   it('gives the DM their own ledger when runs === true', async () => {
     vi.resetModules()
     vi.doMock('@/lib/role', () => ({ useRuns: () => true }))

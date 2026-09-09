@@ -242,30 +242,39 @@ function DmParty({ campaign }: { campaign: string }) {
  * `tableAPI.seats` is the only roster that exists, so it is the only one
  * drawn here.
  *
- * THE GIVE-BACK IS REAL NOW. `_may_move` admits a seat-holder moving what the
- * party or a PC of this campaign holds, INTO the party or a PC of this
- * campaign -- so returning a thing to the pile works, and handing it to a
- * canon NPC does not.
+ * THE GIVE-BACK IS REAL IN `_may_move`, AND UNREACHABLE FROM HERE. The
+ * predicate admits a seat-holder moving what the party or a PC of this
+ * campaign holds INTO the party or a PC of this campaign, so on paper
+ * returning a thing to the pile works. But `read_inventory` (`table.py`)
+ * hands anybody who isn't the DM `party_ledger` and nothing else, so every
+ * row this room can ever show is ALREADY the party's -- there is no PC-held
+ * row to click "give" on, because a player's only read never returns one.
+ * The one destination `of_this_table` admits with no graph lookup at all is
+ * the party itself, and giving a party-held row to the party is not a
+ * round trip: `inventory.give`'s `CLOSE` stamps the row's own open holding
+ * `until_session = ''`, and its `OPEN` creates a fresh edge with
+ * `since_session: None` (`CREATE` simply omits an unset property) -- so one
+ * click would erase the "since session N" cue this room exists to show and
+ * write a phantom "party ... until ''" row into the very history
+ * `campaign/inventory.py`'s header ruling says is never destroyed. The
+ * round trip this predicate makes possible needs a read a player does not
+ * have (a PC-held row to give FROM); until one exists, give is suppressed
+ * per-row whenever the holder is already the party -- today, every row --
+ * leaving `drop` as this room's only move.
  *
  * THERE IS NO HOLDER TO GROUP BY. `read_inventory` in `table.py` hands anybody
  * who isn't the DM `party_ledger` alone, whatever holder this page asks for --
  * so every row this room ever sees already belongs to the party. Grouping by
  * holder, the DM room's whole premise, would draw one group of one every time.
  *
- * THE ONLY DESTINATION THIS ROOM OFFERS IS THE PARTY, AND IT IS THE PARTY BY
- * NAME, NOT A SEARCH BOX. `of_this_table` in `campaign/inventory.py` answers
- * `True` for the party's id with no lookup at all, so handing an item to the
- * party is a zero-lookup, always-permitted move -- the one half of the
- * round trip a seat-holder can actually complete today. A PC destination was
- * the other half and was dropped: nothing mints a `:Entity:PC` with a
- * `campaign` yet, and even a minted one would still need a `REVEALED` grant
- * before `SEARCH_PLAYER` (`table.py`) would return it at all, so `kind="PC"`
- * was a search box that could never find anything to click -- a control this
- * room does not get to offer until both of those exist. The `Picker` here is
- * given `search={false}` for exactly that reason: a free-text query, unlike
- * the fixed "the party" row, could surface some other revealed entity that
- * `_may_move` would then 403 on submission, which is precisely the offer
- * this project's rooms are built not to make.
+ * THE GIVE MECHANISM STAYS, DORMANT ON PURPOSE. `Picker`'s `search={false}`
+ * mode, `hand()`, and the party-as-`extra` destination are kept rather than
+ * deleted: the per-row suppression above means they simply never render
+ * today, and the day a player's read widens to include a PC-held row (the
+ * missing half of the round trip), the same condition correctly re-enables
+ * giving it back -- to the one destination `of_this_table` permits with no
+ * lookup, offered by name rather than by a search box that could surface
+ * something `_may_move` would then 403 on submission.
  *
  * SIZED FOR N, NOT FOUR. The roster and the haul are plain lists with no
  * fixed row count; a table of one and a table of nine render the same markup.
@@ -356,12 +365,19 @@ function TableParty({ campaign }: { campaign: string }) {
                   </span>
                 )}
                 <span className="ml-auto flex shrink-0 gap-3">
-                  <button
-                    onClick={() => setGiving(one)}
-                    className="text-label text-ink-dim hover:text-ink"
-                  >
-                    give
-                  </button>
+                  {/* SUPPRESSED WHEN THE ROW IS ALREADY THE PARTY'S -- see
+                      the docstring above. That is every row today, since a
+                      player's read never returns anything else; giving a
+                      party-held row to the party would only stamp over its
+                      own `since_session` for nothing. */}
+                  {one.holder_id !== tableAPI.partyId(campaign) && (
+                    <button
+                      onClick={() => setGiving(one)}
+                      className="text-label text-ink-dim hover:text-ink"
+                    >
+                      give
+                    </button>
+                  )}
                   <button
                     onClick={() => drop(one)}
                     className="text-label text-ink-faint hover:text-ink-dim"
@@ -396,8 +412,6 @@ function TableParty({ campaign }: { campaign: string }) {
                 exactly the control this project's rooms do not get to offer. */}
             <Picker
               campaign={campaign}
-              label=""
-              kind=""
               search={false}
               onPick={(who) => hand(giving.item_id, who.entity_id)}
               extra={{
@@ -427,15 +441,15 @@ function TableParty({ campaign }: { campaign: string }) {
  *  is nothing to type into and nothing it could return. */
 function Picker({
   campaign,
-  label,
-  kind,
+  label = '',
+  kind = '',
   onPick,
   extra,
   search = true,
 }: {
   campaign: string
-  label: string
-  kind: string
+  label?: string
+  kind?: string
   onPick: (entity: Found) => void
   extra?: Found
   search?: boolean

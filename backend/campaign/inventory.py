@@ -201,6 +201,17 @@ def provenance(tx, *, slug: str, item: str) -> list[dict]:
 #: as their current custody would be withheld from the plain ledger; without
 #: this, "before this" would announce Strahd's inventory to a party that has
 #: never met him.
+#:
+#: A KNOWN OVER-CUT, RECORDED RATHER THAN FIXED: a PC of this campaign that
+#: was never `REVEALED` is withheld here too, treated like any other
+#: unrevealed NPC. `read_inventory` sets no precedent either way -- it never
+#: surfaces a PC-held row to a player at all, so there is nothing to match --
+#: and a PC arguably is not a secret from its own table the way an NPC is.
+#: Harmless today because nothing mints a campaign PC, so no real row is
+#: over-withheld yet; the next reader who adds one should decide on purpose
+#: whether a table's own characters need a grant to appear in their own
+#: item's history, rather than inheriting this query's narrower answer by
+#: accident.
 PROVENANCE_PLAYER = """
 MATCH (c:Campaign {slug:$slug}),
       (holder:Entity)-[h:HOLDS {campaign:$slug}]->(:Entity {id:$item})

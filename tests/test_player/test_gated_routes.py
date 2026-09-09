@@ -154,6 +154,28 @@ class TestTheShapeThatKeepsItTrue:
             "SEARCH_PLAYER": table_routes.SEARCH_PLAYER,
         }
 
+    def _grant_only_queries(self) -> dict:
+        """A second, narrower tier: player queries anchored on a `REVEALED`
+        grant alone, with no rulebook branch.
+
+        NOT FOLDED INTO `_queries()`, because the rulebook check there is a
+        real second legitimate branch for an ENTITY or a SEARCH result --
+        `Fireball` is public because it is in a rulebook -- and there is no
+        equivalent for `PROVENANCE_PLAYER`: a `HOLDS` edge's holder (an NPC,
+        the party) is never "public because it's in a rulebook" the way a
+        spell is. Bolting a `b.reference = true` clause onto a query that has
+        no real use for it would satisfy `test_every_player_query_gates_
+        before_it_returns` instead of meaning anything, which is worse than
+        leaving the query out of that tier. It still belongs in the
+        parameter sweep below, so it gets its own dict rather than no dict
+        at all.
+        """
+        from backend.campaign import inventory
+
+        return {
+            "PROVENANCE_PLAYER": inventory.PROVENANCE_PLAYER,
+        }
+
     def test_every_player_query_gates_before_it_returns(self):
         """The rule survived the rulebook, in a stronger form.
 
@@ -171,11 +193,28 @@ class TestTheShapeThatKeepsItTrue:
             assert "b.reference = true" in selection, (
                 f"{name} does not check for a rulebook")
 
+    def test_every_grant_only_query_gates_before_it_returns(self):
+        """The second tier's half of the same rule -- anchored on `REVEALED`
+        alone, deliberately with no rulebook assertion. See
+        `_grant_only_queries` for why that absence is a decision rather than
+        a gap."""
+        for name, cypher in self._grant_only_queries().items():
+            selection = cypher.split("RETURN")[0]
+            assert "REVEALED" in selection, f"{name} does not check a grant"
+
     def test_no_player_query_takes_its_visibility_from_a_parameter(self):
         """An argument a caller can get wrong is one they can get wrong in the
         widening direction. `['']` would make the whole graph public, since
-        every id starts with the empty string."""
-        for name, cypher in self._queries().items():
+        every id starts with the empty string.
+
+        BOTH TIERS. `PROVENANCE_PLAYER` is the first player query whose
+        visibility branch reads a parameter at all (`holder.id = $party`),
+        and it is safe only because `provenance_player` fills `$party`
+        server-side rather than taking it from a caller -- a fact nothing
+        structural recorded until this sweep was widened to cover it.
+        """
+        both = {**self._queries(), **self._grant_only_queries()}
+        for name, cypher in both.items():
             selection = cypher.split("RETURN")[0]
             assert "$public" not in selection, f"{name} is told what is public"
             assert "$prefixes" not in selection, f"{name} is told what is public"
@@ -184,6 +223,7 @@ class TestTheShapeThatKeepsItTrue:
         """Without this the sweep above passes by finding nothing, which is how
         the auth sweep once enumerated zero routes and went green."""
         assert visibility.ENTITY_PLAYER and visibility.SECTION_PLAYER
+        assert self._grant_only_queries()
 
 
 class TestTheQuieterLeaks:
