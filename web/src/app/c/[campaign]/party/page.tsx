@@ -5,11 +5,34 @@ import { useCallback, useEffect, useState } from 'react'
 import { useParams } from 'next/navigation'
 
 import { Shell } from '@/components/product/Shell'
-import { tableAPI, type Found, type Held, type HeldBefore } from '@/lib/api'
+import { SourceMark } from '@/components/product/SourceMark'
+import { tableAPI, type Found, type Held, type HeldBefore, type Seat } from '@/lib/api'
 import { CHROME, SOURCE, SOURCE_EDGE, SOURCE_GLYPH } from '@/lib/palette'
+import { useRuns } from '@/lib/role'
 
 /**
- * What the table is carrying, and what it was carrying before.
+ * Whose ledger this page shows depends on whose chair asked.
+ *
+ * `runs === true`, NEVER `!== false`. `useRuns` returns `null` while the seat
+ * is still being resolved, and the in-flight moment has to land on the
+ * narrower room -- see `role.ts`. `DmParty` below is the page exactly as it
+ * was before this fork existed; `TableParty` is the one built for a chair
+ * that isn't the DM's.
+ */
+export default function PartyPage() {
+  const params = useParams<{ campaign: string }>()
+  const campaign = decodeURIComponent(params.campaign)
+  const runs = useRuns(campaign)
+
+  if (runs === true) {
+    return <DmParty campaign={campaign} />
+  }
+  return <TableParty campaign={campaign} />
+}
+
+/**
+ * What the table is carrying, and what it was carrying before. The DM's
+ * ledger, unchanged by the fork above.
  *
  * GROUPED BY HOLDER, BECAUSE THAT IS THE QUESTION. "What has Ireena got" comes
  * up at a table roughly a hundred times more often than "where is the
@@ -24,10 +47,7 @@ import { CHROME, SOURCE, SOURCE_EDGE, SOURCE_GLYPH } from '@/lib/palette'
  * party carried the Sunsword for six sessions is true whether or not they
  * still do, and it is the only interesting question about an item.
  */
-export default function PartyPage() {
-  const params = useParams<{ campaign: string }>()
-  const campaign = decodeURIComponent(params.campaign)
-
+function DmParty({ campaign }: { campaign: string }) {
   const [held, setHeld] = useState<Held[]>([])
   const [past, setPast] = useState<{ item: string; rows: HeldBefore[] } | null>(null)
   const [giving, setGiving] = useState<Held | null>(null)
@@ -206,6 +226,161 @@ export default function PartyPage() {
               close
             </button>
           </section>
+        )}
+      </div>
+    </Shell>
+  )
+}
+
+/**
+ * The table's own view: who is seated, what the party carries, and the
+ * give/drop a seat-holder is actually permitted to do about it.
+ *
+ * THE ROSTER IS SEATS, NOT CHARACTERS. Nothing in this repo mints a `:PC`, so
+ * there are no hit points to show and no classes to name. The mockups drew
+ * them; a placeholder number on a sheet is a lie a player acts on mid-fight.
+ * `tableAPI.seats` is the only roster that exists, so it is the only one
+ * drawn here.
+ *
+ * THE GIVE-BACK IS REAL NOW. `_may_move` admits a seat-holder moving what the
+ * party or a PC of this campaign holds, INTO the party or a PC of this
+ * campaign -- so returning a thing to the pile works, and handing it to a
+ * canon NPC does not.
+ *
+ * THERE IS NO HOLDER TO GROUP BY. `read_inventory` in `table.py` hands anybody
+ * who isn't the DM `party_ledger` alone, whatever holder this page asks for --
+ * so every row this room ever sees already belongs to the party. Grouping by
+ * holder, the DM room's whole premise, would draw one group of one every time.
+ * For the same reason "give it to the party" is never offered as a
+ * destination -- the item is already there, and re-opening that holding would
+ * only stamp over `since_session` for nothing. The one destination worth
+ * offering is another seat's own character.
+ *
+ * SIZED FOR N, NOT FOUR. The roster and the haul are plain lists with no
+ * fixed row count; a table of one and a table of nine render the same markup.
+ */
+function TableParty({ campaign }: { campaign: string }) {
+  const [seats, setSeats] = useState<Seat[]>([])
+  const [held, setHeld] = useState<Held[]>([])
+  const [giving, setGiving] = useState<Held | null>(null)
+  const [failed, setFailed] = useState('')
+
+  const load = useCallback(() => {
+    tableAPI.seats(campaign).then((r) => setSeats(r.seats)).catch(() => undefined)
+    tableAPI
+      .inventory(campaign)
+      .then((r) => setHeld(r.held))
+      .catch((error) => setFailed(String(error)))
+  }, [campaign])
+
+  useEffect(load, [load])
+
+  const hand = (item: string, holder: string) => {
+    tableAPI
+      .give(campaign, item, holder)
+      .then(() => {
+        setGiving(null)
+        load()
+      })
+      .catch((error) => setFailed(String(error).replace(/^Error:\s*/, '')))
+  }
+
+  const drop = (one: Held) => {
+    tableAPI
+      .drop(campaign, one.item_id, one.holder_id ?? tableAPI.partyId(campaign))
+      .then(load)
+      .catch((error) => setFailed(String(error).replace(/^Error:\s*/, '')))
+  }
+
+  return (
+    <Shell campaign={campaign} section="party">
+      <div className="mx-auto max-w-3xl px-6 py-12">
+        <h1 className="text-title font-medium text-ink">Party</h1>
+
+        <section className="mt-8">
+          <h2 className="label text-ink-faint">At the table</h2>
+          <ul className="mt-2 flex flex-col">
+            {seats.map((seat) => (
+              <li
+                key={seat.reader}
+                className={`flex h-9 items-center gap-3 rounded-md px-2 ${CHROME.row}`}
+              >
+                <span className="text-ui text-ink">{seat.reader}</span>
+                <span className="label text-ink-faint">{seat.role}</span>
+              </li>
+            ))}
+            {seats.length === 0 && (
+              <li className="py-2 text-ui text-ink-faint">Nobody else is seated yet.</li>
+            )}
+          </ul>
+        </section>
+
+        <section className="mt-8">
+          <h2 className="label text-ink-faint">What the party carries</h2>
+
+          {failed && <p className="mt-3 text-meta text-ink-dim">⚠ {failed}</p>}
+
+          <ul className="mt-2 flex flex-col">
+            {held.map((one) => (
+              <li
+                key={one.item_id}
+                className={`flex h-11 items-center gap-3 rounded-md px-2 ${CHROME.row} ${
+                  one.plane === 'campaign' ? SOURCE_EDGE.yours : ''
+                }`}
+              >
+                <Link
+                  href={`/c/${campaign}/e/${encodeURIComponent(one.item_id)}`}
+                  className="text-ui text-ink hover:underline"
+                >
+                  {one.name}
+                </Link>
+                {one.plane === 'campaign' && <SourceMark source="yours" />}
+                {one.since_session && (
+                  <span className="text-label text-ink-faint">
+                    since session {one.since_session}
+                  </span>
+                )}
+                <span className="ml-auto flex shrink-0 gap-3">
+                  <button
+                    onClick={() => setGiving(one)}
+                    className="text-label text-ink-dim hover:text-ink"
+                  >
+                    give
+                  </button>
+                  <button
+                    onClick={() => drop(one)}
+                    className="text-label text-ink-faint hover:text-ink-dim"
+                  >
+                    drop
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+
+          {held.length === 0 && (
+            <p className="mt-6 text-ui text-ink-faint">The party is carrying nothing.</p>
+          )}
+        </section>
+
+        {giving && (
+          <div className="mt-6">
+            <p className="text-ui text-ink-dim">
+              Give {giving.name} to&hellip;{' '}
+              <button
+                onClick={() => setGiving(null)}
+                className="text-label text-ink-faint hover:text-ink-dim"
+              >
+                cancel
+              </button>
+            </p>
+            <Picker
+              campaign={campaign}
+              label="which of the table's own characters?"
+              kind="PC"
+              onPick={(who) => hand(giving.item_id, who.entity_id)}
+            />
+          </div>
         )}
       </div>
     </Shell>
