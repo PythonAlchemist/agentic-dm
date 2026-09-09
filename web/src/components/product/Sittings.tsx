@@ -21,6 +21,12 @@ import { CHROME } from '@/lib/palette'
  * A PLAYER ANSWERS FOR THEMSELVES. The buttons post no name; the server reads
  * the seat. A DM looking at this screen sees the answers and can propose or
  * withdraw an evening, which is the asymmetry that actually exists at a table.
+ *
+ * THE `note` IS DRAWN HERE, because this is the only list of sittings there
+ * is. `Tonight` used to draw a second, read-only copy of every evening just to
+ * show the DM's line about it; that copy is gone and its one piece of content
+ * moved in here, so a player reads "Back aboard the Jolly Pelican" beside the
+ * buttons that answer it rather than in a list that answers nothing.
  */
 export function Sittings({ campaign, who }: { campaign: string; who: Whoami | null }) {
   const [sittings, setSittings] = useState<Sitting[]>([])
@@ -104,6 +110,10 @@ export function Sittings({ campaign, who }: { campaign: string; who: Whoami | nu
                 </button>
               )}
             </div>
+
+            {sitting.note && (
+              <p className="mt-1 text-ui text-ink-dim">{sitting.note}</p>
+            )}
 
             <Bar sitting={sitting} />
 

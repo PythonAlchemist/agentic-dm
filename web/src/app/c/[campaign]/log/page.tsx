@@ -49,7 +49,11 @@ export default function LogPage() {
 
         <ol className="mt-8 flex flex-col gap-8">
           {nights.map((night) => (
-            <li key={night.number}>
+            // NAMED SO IT CAN BE LINKED TO. `Tonight`'s trail sends a reader
+            // to one night rather than to the top of the whole Journal, and a
+            // row that lands nowhere near what it named is the same broken
+            // promise as a row that goes nowhere at all.
+            <li key={night.number} id={`session-${night.number}`}>
               <div className="flex items-baseline gap-3">
                 <h2 className="text-ui font-medium text-ink">
                   {night.number === 0

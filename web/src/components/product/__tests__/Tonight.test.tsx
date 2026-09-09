@@ -2,92 +2,192 @@
 /**
  * The room you open on a Thursday.
  *
- * Mocks below use the REAL shapes from `@/lib/api` (`Sitting`, `SessionRow`,
- * `LogNight`, `Held`, `MapRow`) rather than the brief's illustrative ones --
- * `tableAPI.inventory` rows carry `name`, not `item`, for one example, and a
- * mock built on the wrong field would pass by accident or fail for the wrong
- * reason.
+ * MOCKS ARE TYPED THROUGH FACTORIES, not written as object literals. The
+ * literals this file used to carry were structurally unchecked, so a rename in
+ * `Held`, `SessionRow`, `Sitting` or `LogNight` left this suite green while the
+ * room stopped rendering -- the exact failure mode the Cast page's test avoids
+ * by spreading the real module and typing its rows. Every fixture below is a
+ * `Partial<T>` over a real `T`, so a field that leaves the API breaks the test
+ * that depends on it.
+ *
+ * IT PINS THE TWO COMPOSITION RULES the whole-branch review found broken: one
+ * list of sittings over one fetch (this room drew a second, inert copy above
+ * the answerable one), and every tile a door (it drew hover-highlighted rows
+ * that went nowhere and dropped the entity links the home it replaced had).
  */
 import { render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('@/lib/api', () => ({
-  tableAPI: {
-    sittings: async () => ({
-      sittings: [
-        {
-          id: 's1',
-          on: 'Thursday Sep 11, 7pm',
-          note: 'Back aboard the Jolly Pelican.',
-          yes: [],
-          no: [],
-          maybe: [],
-          seated: 0,
-          unanswered: 0,
-        },
-      ],
-    }),
-    sessions: async () => ({
-      sessions: [
-        {
-          id: 'hb:p:session-5',
-          number: 5,
-          title: 'Ice and iron',
-          status: 'played',
-          held_on: '',
-          planned: 0,
-          covered: 0,
-        },
-        {
-          id: 'hb:p:session-4',
-          number: 4,
-          title: 'The Silence breaks',
-          status: 'played',
-          held_on: '',
-          planned: 0,
-          covered: 0,
-        },
-      ],
-    }),
-    log: async () => ({
-      log: [{ number: 5, title: 'Ice and iron', held_on: '', learned: [] }],
-    }),
-    inventory: async () => ({
-      held: [
-        {
-          item_id: 'i1',
-          name: 'wheel-lock key',
-          plane: 'book',
-          since_session: 's4',
-          note: '',
-          holder: 'the party',
-        },
-      ],
-    }),
-    maps: async () => ({
-      maps: [{ id: 'm1', name: 'The Jolly Pelican', place_id: '', place: '', asset_id: '', origin: '' }],
-    }),
-  },
-}))
+import type { Held, LogNight, MapRow, SessionRow, Sitting, Whoami } from '@/lib/api'
+
+let sittingRows: Sitting[] = []
+let sessionRows: SessionRow[] = []
+let logRows: LogNight[] = []
+let heldRows: Held[] = []
+let mapRows: MapRow[] = []
+let sittingCalls = 0
+
+vi.mock('@/lib/api', async (orig) => {
+  const real = await orig<typeof import('@/lib/api')>()
+  return {
+    ...real,
+    tableAPI: {
+      ...real.tableAPI,
+      sittings: async () => {
+        sittingCalls += 1
+        return { sittings: sittingRows }
+      },
+      sessions: async () => ({ sessions: sessionRows }),
+      log: async () => ({ log: logRows }),
+      inventory: async () => ({ held: heldRows }),
+      maps: async () => ({ maps: mapRows }),
+    },
+  }
+})
 
 import { Tonight } from '@/components/product/Tonight'
 
+function sitting(over: Partial<Sitting> = {}): Sitting {
+  return {
+    id: 's1',
+    on: 'Thursday Sep 11, 7pm',
+    note: 'Back aboard the Jolly Pelican.',
+    yes: [],
+    no: [],
+    maybe: [],
+    seated: 5,
+    unanswered: 5,
+    ...over,
+  }
+}
+
+function session(over: Partial<SessionRow> = {}): SessionRow {
+  return {
+    id: 'hb:p:session-5',
+    number: 5,
+    title: 'Ice and iron',
+    status: 'played',
+    held_on: '',
+    planned: 0,
+    covered: 0,
+    ...over,
+  }
+}
+
+function night(over: Partial<LogNight> = {}): LogNight {
+  return { number: 5, title: 'Ice and iron', held_on: '', learned: [], ...over }
+}
+
+function held(over: Partial<Held> = {}): Held {
+  return {
+    item_id: 'i1',
+    name: 'wheel-lock key',
+    plane: 'book',
+    since_session: 's4',
+    note: '',
+    holder: 'the party',
+    ...over,
+  }
+}
+
+function map(over: Partial<MapRow> = {}): MapRow {
+  return {
+    id: 'm1',
+    name: 'The Jolly Pelican',
+    place_id: '',
+    place: '',
+    asset_id: '',
+    origin: '',
+    ...over,
+  }
+}
+
+const PLAYER: Whoami = { identified: true, role: 'player', reader: 'kira' }
+
+function href(name: string | RegExp): string | null {
+  return screen.getByRole('link', { name }).getAttribute('href')
+}
+
 describe('Tonight', () => {
-  it('shows an evening on the table', async () => {
-    render(<Tonight campaign="p13-home" />)
+  beforeEach(() => {
+    sittingCalls = 0
+    sittingRows = [sitting()]
+    sessionRows = [session(), session({ id: 'hb:p:session-4', number: 4, title: 'The Silence breaks' })]
+    logRows = [night()]
+    heldRows = [held()]
+    mapRows = [map()]
+  })
+
+  it('shows each evening exactly once, with the DM note that used to sit above it', async () => {
+    render(<Tonight campaign="p13-home" who={PLAYER} />)
+    await waitFor(() => expect(screen.getAllByText(/Thursday Sep 11/).length).toBe(1))
+    expect(screen.getByText('Back aboard the Jolly Pelican.')).toBeTruthy()
+  })
+
+  it('asks for the sittings once, not once per list', async () => {
+    render(<Tonight campaign="p13-home" who={PLAYER} />)
     await waitFor(() => expect(screen.getByText(/Thursday Sep 11/)).toBeTruthy())
+    expect(sittingCalls).toBe(1)
+  })
+
+  it('puts the RSVP buttons on the evening they answer', async () => {
+    render(<Tonight campaign="p13-home" who={PLAYER} />)
+    await waitFor(() => expect(screen.getByText(/Thursday Sep 11/)).toBeTruthy())
+    for (const answer of ['yes', 'maybe', 'no']) {
+      expect(screen.getByRole('button', { name: answer })).toBeTruthy()
+    }
+  })
+
+  it('links a learned name to the thing itself, scene and figure apart', async () => {
+    logRows = [
+      night({
+        learned: [
+          { id: 'hb:p:scene-3', name: 'The old bonewright', kind: 'scene' },
+          { id: 'e-ireena', name: 'Ireena', kind: 'who' },
+        ],
+      }),
+    ]
+    render(<Tonight campaign="p13-home" who={PLAYER} />)
+    await screen.findByText('Ireena')
+    expect(href('Ireena')).toBe('/c/p13-home/e/e-ireena')
+    expect(href('The old bonewright')).toBe('/c/p13-home/s/hb%3Ap%3Ascene-3')
+  })
+
+  it('links each trail row to that night in the Journal', async () => {
+    render(<Tonight campaign="p13-home" who={PLAYER} />)
+    // "Ice and iron" is also the "Last time" heading, which is prose rather
+    // than a link -- so the row is found by role, not by text.
+    await screen.findByText('The Silence breaks')
+    expect(href(/Ice and iron/)).toBe('/c/p13-home/log#session-5')
+    expect(href(/The Silence breaks/)).toBe('/c/p13-home/log#session-4')
+  })
+
+  it('links each map to the map', async () => {
+    render(<Tonight campaign="p13-home" who={PLAYER} />)
+    await screen.findByText('The Jolly Pelican')
+    expect(href('The Jolly Pelican')).toBe('/c/p13-home/m/m1')
   })
 
   it('shows what the party is carrying', async () => {
-    render(<Tonight campaign="p13-home" />)
+    render(<Tonight campaign="p13-home" who={PLAYER} />)
     await waitFor(() => expect(screen.getByText('wheel-lock key')).toBeTruthy())
   })
 
-  it('shows no hit points, because no character data exists', async () => {
-    // Nothing in the repo mints a :PC. The mockups drew HP; the graph has
-    // none, and a placeholder number is a lie a player would act on.
-    const { container } = render(<Tonight campaign="p13-home" />)
+  it('mints no hit points of its own', async () => {
+    // WHAT THIS DOES AND DOES NOT COVER. Nothing in `tableAPI` returns a hit
+    // point -- no endpoint mints a `:PC` -- so no fixture can supply one and
+    // this cannot test that a supplied number is suppressed. What it does test
+    // is the failure that was actually available: the room adding an HP column
+    // of its own, filled with a placeholder a player would act on at a table.
+    const { container } = render(<Tonight campaign="p13-home" who={PLAYER} />)
     await waitFor(() => expect(screen.getByText(/Thursday Sep 11/)).toBeTruthy())
     expect(container.textContent).not.toMatch(/\bHP\b/)
+    expect(container.textContent).not.toMatch(/hit points/i)
+  })
+
+  it('says so when no evening is on the table', async () => {
+    sittingRows = []
+    render(<Tonight campaign="p13-home" who={PLAYER} />)
+    await waitFor(() => expect(screen.getByText('No evenings on the table.')).toBeTruthy())
   })
 })

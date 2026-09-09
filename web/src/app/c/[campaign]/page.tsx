@@ -31,16 +31,20 @@ import { CHROME, SOURCE, SOURCE_EDGE, SOURCE_GLYPH } from '@/lib/palette'
  * the same 403-on-load mistake the effect below already guards against for
  * `labAPI`. See `Tonight`'s own docstring for why it is shaped the way it is.
  *
- * `Sittings` AND `WhatWeKnow` STILL RUN FOR A PLAYER, next to `Tonight`
- * rather than inside it. Both predate this room and both stay exactly as
- * they were: `Sittings` carries the RSVP buttons only an identified player
- * can press, and `WhatWeKnow` is the `/ask` box -- retrieval over what the
- * table has actually been shown, no model in the loop, so the no-generative-
- * controls rule does not touch it. `Tonight` shows every sitting for context
- * but presses no button; taking these two components away from a player
- * would have deleted their only way to answer a proposed evening and their
- * only way to ask the table's shared memory a question, for no reason this
- * plan asked for.
+ * `Sittings` AND `WhatWeKnow` STILL RUN FOR A PLAYER. Both predate this room
+ * and neither is reimplemented: `Sittings` carries the RSVP buttons only an
+ * identified player can press, and `WhatWeKnow` is the `/ask` box -- retrieval
+ * over what the table has actually been shown, no model in the loop, so the
+ * no-generative-controls rule does not touch it. Taking either away from a
+ * player would delete their only way to answer a proposed evening and their
+ * only way to ask the table's shared memory a question.
+ *
+ * `Sittings` NOW RENDERS INSIDE `Tonight`, WHICH IS WHY IT IS NOT HERE TWICE.
+ * It used to sit below the room while the room drew its own read-only list of
+ * the same evenings, so a player got every sitting twice over two independent
+ * fetches of one endpoint -- the inert copy first, the answerable one below
+ * it. `who` is handed down instead of fetched again for the same reason the
+ * effects below are gated on it: this page already knows.
  */
 export default function CampaignHome() {
   const params = useParams<{ campaign: string }>()
@@ -75,16 +79,14 @@ export default function CampaignHome() {
     <Shell campaign={campaign} section={runs ? 'prep' : 'tonight'}>
       {plays && (
         <>
-          <Tonight campaign={campaign} />
-          {/* FOR EVERYONE, and for a player these are the only parts of the
-              page that answer back: the running order and the DM's own cast
-              are refused to them outright, so those panels do not exist here
-              at all, and this is what is theirs. */}
+          <Tonight campaign={campaign} who={who} />
+          {/* THE ASK BOX, and for a player it is the other part of the page
+              that answers back -- the RSVP buttons are inside `Tonight`, with
+              the evening they answer. The running order and the DM's own cast
+              are refused to a player outright, so those panels do not exist
+              here at all. */}
           <div className="mx-auto max-w-3xl px-6 pb-12">
-            <Sittings campaign={campaign} who={who} />
-            <div className="mt-8">
-              <WhatWeKnow campaign={campaign} />
-            </div>
+            <WhatWeKnow campaign={campaign} />
           </div>
         </>
       )}
