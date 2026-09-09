@@ -251,10 +251,21 @@ function DmParty({ campaign }: { campaign: string }) {
  * who isn't the DM `party_ledger` alone, whatever holder this page asks for --
  * so every row this room ever sees already belongs to the party. Grouping by
  * holder, the DM room's whole premise, would draw one group of one every time.
- * For the same reason "give it to the party" is never offered as a
- * destination -- the item is already there, and re-opening that holding would
- * only stamp over `since_session` for nothing. The one destination worth
- * offering is another seat's own character.
+ *
+ * THE ONLY DESTINATION THIS ROOM OFFERS IS THE PARTY, AND IT IS THE PARTY BY
+ * NAME, NOT A SEARCH BOX. `of_this_table` in `campaign/inventory.py` answers
+ * `True` for the party's id with no lookup at all, so handing an item to the
+ * party is a zero-lookup, always-permitted move -- the one half of the
+ * round trip a seat-holder can actually complete today. A PC destination was
+ * the other half and was dropped: nothing mints a `:Entity:PC` with a
+ * `campaign` yet, and even a minted one would still need a `REVEALED` grant
+ * before `SEARCH_PLAYER` (`table.py`) would return it at all, so `kind="PC"`
+ * was a search box that could never find anything to click -- a control this
+ * room does not get to offer until both of those exist. The `Picker` here is
+ * given `search={false}` for exactly that reason: a free-text query, unlike
+ * the fixed "the party" row, could surface some other revealed entity that
+ * `_may_move` would then 403 on submission, which is precisely the offer
+ * this project's rooms are built not to make.
  *
  * SIZED FOR N, NOT FOUR. The roster and the haul are plain lists with no
  * fixed row count; a table of one and a table of nine render the same markup.
@@ -266,7 +277,11 @@ function TableParty({ campaign }: { campaign: string }) {
   const [failed, setFailed] = useState('')
 
   const load = useCallback(() => {
-    tableAPI.seats(campaign).then((r) => setSeats(r.seats)).catch(() => undefined)
+    // BOTH FAILURES GO TO `failed`, NEITHER SWALLOWED. A dropped seats fetch
+    // used to render "Nobody else is seated yet." on a request that never
+    // answered -- an error dressed up as a fact about the table, the same
+    // class of lie this room's own docstring objects to for hit points.
+    tableAPI.seats(campaign).then((r) => setSeats(r.seats)).catch((error) => setFailed(String(error)))
     tableAPI
       .inventory(campaign)
       .then((r) => setHeld(r.held))
@@ -297,6 +312,8 @@ function TableParty({ campaign }: { campaign: string }) {
       <div className="mx-auto max-w-3xl px-6 py-12">
         <h1 className="text-title font-medium text-ink">Party</h1>
 
+        {failed && <p className="mt-3 text-meta text-ink-dim">⚠ {failed}</p>}
+
         <section className="mt-8">
           <h2 className="label text-ink-faint">At the table</h2>
           <ul className="mt-2 flex flex-col">
@@ -310,15 +327,13 @@ function TableParty({ campaign }: { campaign: string }) {
               </li>
             ))}
             {seats.length === 0 && (
-              <li className="py-2 text-ui text-ink-faint">Nobody else is seated yet.</li>
+              <li className="py-2 text-ui text-ink-faint">Nobody has a seat at this table yet.</li>
             )}
           </ul>
         </section>
 
         <section className="mt-8">
           <h2 className="label text-ink-faint">What the party carries</h2>
-
-          {failed && <p className="mt-3 text-meta text-ink-dim">⚠ {failed}</p>}
 
           <ul className="mt-2 flex flex-col">
             {held.map((one) => (
@@ -366,7 +381,7 @@ function TableParty({ campaign }: { campaign: string }) {
         {giving && (
           <div className="mt-6">
             <p className="text-ui text-ink-dim">
-              Give {giving.name} to&hellip;{' '}
+              Give {giving.name} back to&hellip;{' '}
               <button
                 onClick={() => setGiving(null)}
                 className="text-label text-ink-faint hover:text-ink-dim"
@@ -374,11 +389,24 @@ function TableParty({ campaign }: { campaign: string }) {
                 cancel
               </button>
             </p>
+            {/* `search={false}`: THE PARTY IS THE ONLY DESTINATION THIS ROOM
+                OFFERS, AND IT IS FIXED, NOT TYPED -- see the docstring above.
+                A free-text box here could surface some other revealed entity
+                that `_may_move` would then refuse on submission, which is
+                exactly the control this project's rooms do not get to offer. */}
             <Picker
               campaign={campaign}
-              label="which of the table's own characters?"
-              kind="PC"
+              label=""
+              kind=""
+              search={false}
               onPick={(who) => hand(giving.item_id, who.entity_id)}
+              extra={{
+                entity_id: tableAPI.partyId(campaign),
+                name: 'The party',
+                plane: 'campaign',
+                labels: ['FACTION'],
+                named_by_book: false,
+              }}
             />
           </div>
         )}
@@ -388,25 +416,35 @@ function TableParty({ campaign }: { campaign: string }) {
 }
 
 /** Search this table's cast. `extra` prepends a row the graph has no id for
- *  yet -- the party, before anything has been given to it. */
+ *  yet -- the party, before anything has been given to it.
+ *
+ *  `search`, DEFAULTED TRUE, IS FALSE FOR A PICKER WITH EXACTLY ONE VALID
+ *  CHOICE. A text box that can query the whole graph is right for the DM,
+ *  who may hand an item to anyone; it is wrong for a picker whose only
+ *  admissible answer is `extra`, because typing into it could surface some
+ *  other entity that the caller is not actually permitted to choose. With
+ *  `search={false}` neither the input nor the network call exists -- there
+ *  is nothing to type into and nothing it could return. */
 function Picker({
   campaign,
   label,
   kind,
   onPick,
   extra,
+  search = true,
 }: {
   campaign: string
   label: string
   kind: string
   onPick: (entity: Found) => void
   extra?: Found
+  search?: boolean
 }) {
   const [q, setQ] = useState('')
   const [found, setFound] = useState<Found[]>([])
 
   useEffect(() => {
-    if (!q.trim()) return
+    if (!search || !q.trim()) return
     let cancelled = false
     tableAPI
       .search(campaign, q, kind)
@@ -415,20 +453,22 @@ function Picker({
     return () => {
       cancelled = true
     }
-  }, [q, campaign, kind])
+  }, [search, q, campaign, kind])
 
-  const shown = q.trim() ? found : []
+  const shown = search && q.trim() ? found : []
   const rows = extra ? [extra, ...shown] : shown
 
   return (
     <div className="mt-3 max-w-sm rounded-md border border-line bg-surface/50 p-2">
-      <input
-        autoFocus
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        placeholder={label}
-        className={`w-full rounded-md bg-overlay px-2 py-1 text-ui text-ink`}
-      />
+      {search && (
+        <input
+          autoFocus
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder={label}
+          className={`w-full rounded-md bg-overlay px-2 py-1 text-ui text-ink`}
+        />
+      )}
       <ul className="mt-1 flex max-h-48 flex-col overflow-y-auto">
         {rows.map((entity) => (
           <li key={entity.entity_id}>

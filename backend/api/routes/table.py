@@ -899,12 +899,25 @@ def read_inventory(http: Request, campaign: str, holder: str = "") -> dict:
 
 
 @router.get("/inventory/provenance")
-def read_provenance(campaign: str, item: str) -> dict:
+def read_provenance(http: Request, campaign: str, item: str) -> dict:
     """Every hand this item has passed through. The reason time is a property
-    rather than a second graph."""
+    rather than a second graph.
+
+    GATED LIKE THE LEDGER FOUR LINES UP, AND UNTIL NOW IT WAS NOT. This route
+    took no `Request` at all, so it could not even ask who was calling --
+    every reader, seated player included, got the unfiltered history back,
+    NPCs and all. `provenance_player` draws the same "the party, or something
+    the table has been told about" boundary `read_inventory` already draws
+    for the current holder; this is that boundary applied to the ones before.
+    """
     with read_only_session() as session:
-        return {"held_by": inventory.provenance(session, slug=campaign,
-                                                item=item)}
+        as_dm = player.audience(
+            session, slug=campaign, reader=_reader(http)) == player.DM
+        if as_dm:
+            return {"held_by": inventory.provenance(session, slug=campaign,
+                                                    item=item)}
+        return {"held_by": inventory.provenance_player(
+            session, slug=campaign, item=item)}
 
 
 def _may_move(http: Request, campaign: str, item: str, holder: str) -> None:

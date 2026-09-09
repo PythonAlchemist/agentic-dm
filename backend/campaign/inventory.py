@@ -193,6 +193,34 @@ def provenance(tx, *, slug: str, item: str) -> list[dict]:
     return [dict(r) for r in tx.run(PROVENANCE, {"slug": slug, "item": item})]
 
 
+#: THE SAME BOUNDARY `read_inventory` DRAWS FOR "NOW", DRAWN HERE FOR
+#: "BEFORE". A holder appears in a player's history only if it is the party
+#: -- unconditionally, since the party is never itself a secret -- or the
+#: table has been told it exists via `REVEALED`. An NPC who held this before
+#: the party did and was never revealed is withheld from the history exactly
+#: as their current custody would be withheld from the plain ledger; without
+#: this, "before this" would announce Strahd's inventory to a party that has
+#: never met him.
+PROVENANCE_PLAYER = """
+MATCH (c:Campaign {slug:$slug}),
+      (holder:Entity)-[h:HOLDS {campaign:$slug}]->(:Entity {id:$item})
+WHERE holder.id = $party OR (c)-[:REVEALED]->(holder)
+RETURN holder.id AS holder_id, holder.name AS holder,
+       h.since_session AS since_session, h.until_session AS until_session
+ORDER BY h.since_session, holder.name
+"""
+
+
+def provenance_player(tx, *, slug: str, item: str) -> list[dict]:
+    """Every hand this item passed through that a player may be told about.
+
+    See `PROVENANCE_PLAYER` above for the boundary. This is `provenance`'s
+    player-safe twin, the way `party_ledger` is `ledger`'s."""
+    return [dict(r) for r in tx.run(PROVENANCE_PLAYER,
+                                    {"slug": slug, "item": item,
+                                     "party": party_id(slug)})]
+
+
 #: The same shape as every other `HOLDS` query in this file: both ends are
 #: `:Entity` matched by `id`, and the edge -- not the item -- carries the
 #: campaign. An item has no `slug` of its own to filter on; the table it is

@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from backend.api import auth
 from backend.api.main import app
-from backend.campaign import roles
+from backend.campaign import inventory, roles
 from backend.core.config import settings
 from backend.core.database import neo4j_session
 from backend.player import reader as visibility
@@ -20,6 +20,7 @@ PREFIX = "pytest-gate"
 SLUG = f"{PREFIX}-camp"
 STRAHD = f"{PREFIX}:strahd"
 SECRET = f"{PREFIX}:the-twist"
+TOME = f"{PREFIX}:tome"
 
 DM_TOKEN = "gate-dm-token-for-tests"
 PLAYER_TOKEN = "gate-player-token-for-tests"
@@ -45,9 +46,10 @@ def table(monkeypatch):
             "  owner:'ana'}) "
             "CREATE (:Entity:NPC {id:$s, plane:'canon', "
             "  name:'Strahd von Zarovich'}) "
+            "CREATE (:Entity:ITEM {id:$t, plane:'canon', name:'Tome'}) "
             "CREATE (:Section {id:$twist, heading:'The Twist', "
             "  text:'Ireena is his lost bride.', plane:'canon'})",
-            {"slug": SLUG, "s": STRAHD, "twist": SECRET}).consume()
+            {"slug": SLUG, "s": STRAHD, "t": TOME, "twist": SECRET}).consume()
         session.execute_write(lambda tx: roles.seat(
             tx, slug=SLUG, reader="ben", role=roles.PLAYER))
         yield session
@@ -206,6 +208,39 @@ class TestTheQuieterLeaks:
         got = _as(PLAYER_TOKEN).get("/api/table/session/touched", params={
             "campaign": SLUG, "session_id": f"hb:{SLUG}:session-1"})
         assert got.status_code == 403
+
+
+class TestAnItemsHistoryIsGatedTooNotJustItsCurrentHolder:
+    """`read_provenance` took no `Request` at all until this was found --
+    every hand an item passed through, NPCs included, went to any caller. The
+    fix draws the same boundary `read_inventory` already draws for "now"."""
+
+    def _give(self, holder, at):
+        return _as(DM_TOKEN).post("/api/table/inventory/give", json={
+            "campaign": SLUG, "item": TOME, "holder": holder, "at_session": at})
+
+    def test_a_player_does_not_learn_an_unrevealed_holder_carried_it(self, table):
+        self._give(STRAHD, "1")
+        self._give(inventory.party_id(SLUG), "4")
+        found = _as(PLAYER_TOKEN).get("/api/table/inventory/provenance", params={
+            "campaign": SLUG, "item": TOME}).json()["held_by"]
+        assert [f["holder"] for f in found] == ["The party"]
+
+    def test_a_revealed_holder_becomes_visible(self, table):
+        self._give(STRAHD, "1")
+        self._give(inventory.party_id(SLUG), "4")
+        _as(DM_TOKEN).post("/api/table/reveal",
+                           json={"campaign": SLUG, "target": STRAHD})
+        found = _as(PLAYER_TOKEN).get("/api/table/inventory/provenance", params={
+            "campaign": SLUG, "item": TOME}).json()["held_by"]
+        assert {f["holder"] for f in found} == {"Strahd von Zarovich", "The party"}
+
+    def test_the_dm_sees_every_hand_regardless_of_reveal(self, table):
+        self._give(STRAHD, "1")
+        self._give(inventory.party_id(SLUG), "4")
+        found = _as(DM_TOKEN).get("/api/table/inventory/provenance", params={
+            "campaign": SLUG, "item": TOME}).json()["held_by"]
+        assert {f["holder"] for f in found} == {"Strahd von Zarovich", "The party"}
 
 
 class TestWhatWeKnow:
