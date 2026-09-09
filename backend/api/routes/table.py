@@ -749,11 +749,17 @@ class RevealRequest(BaseModel):
 #: LISTING MAPS IS LISTING PLACE NAMES. Every pin on every map can be hidden
 #: and the sidebar still tells a player that Castle Ravenloft exists, which is
 #: the same leak the search box was.
+#: THE PLACE PRINTS UNDER THE NAME THE TABLE LEARNED IT BY -- the same
+#: coalesce CAST_PLAYER makes on `g.as_name`. `m.name` is DM-typed free prose
+#: (channel 12, NARROWS) and stays raw: the DM names their own maps for their
+#: table.
 MAPS_PLAYER = """
-MATCH (c:Campaign {slug:$slug})-[:REVEALED]->(place:Entity)<-[:MAP_OF]-(m:Map)
+MATCH (c:Campaign {slug:$slug})-[g:REVEALED]->(place:Entity)<-[:MAP_OF]-(m:Map)
 WHERE m.campaign = $slug
 OPTIONAL MATCH (m)-[:IMAGE]->(a:Asset)
-RETURN m.id AS id, m.name AS name, place.id AS place_id, place.name AS place,
+RETURN m.id AS id, m.name AS name, place.id AS place_id,
+       CASE WHEN coalesce(g.as_name, '') <> '' THEN g.as_name
+            ELSE place.name END AS place,
        a.id AS asset_id, a.origin AS origin
 ORDER BY m.name
 """

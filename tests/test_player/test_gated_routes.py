@@ -730,3 +730,25 @@ class TestPortraitsAreNotAnOracle:
         found = _as(DM_TOKEN).get("/api/table/portraits", params={
             "entity_id": STRAHD, "campaign": SLUG}).json()["portraits"]
         assert len(found) == 1
+
+
+class TestTheAtlasUsesTheAlias:
+    def test_a_place_revealed_under_an_alias_maps_under_it(self, table):
+        """Channel 7: MAPS_PLAYER returned `place.name` raw."""
+        with neo4j_session() as s:
+            s.run(
+                "MATCH (c:Campaign {slug:$slug}) "
+                "CREATE (p:Entity:LOCATION {id:$p, plane:'canon', "
+                "  name:'Van Richtens Tower'}) "
+                "CREATE (m:Map {id:$m, campaign:$slug, name:'tower map'}) "
+                "CREATE (m)-[:MAP_OF]->(p)",
+                {"slug": SLUG, "p": f"{PREFIX}:e-tower",
+                 "m": f"{PREFIX}:map-1"}).consume()
+        _as(DM_TOKEN).post("/api/table/reveal", json={
+            "campaign": SLUG, "target": f"{PREFIX}:e-tower",
+            "as_name": "the ruined tower"})
+        got = _as(PLAYER_TOKEN).get(
+            "/api/table/maps", params={"campaign": SLUG})
+        rows = got.json()["maps"]
+        assert rows and rows[0]["place"] == "the ruined tower"
+        assert "Van Richten" not in got.text

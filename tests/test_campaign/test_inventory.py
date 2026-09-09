@@ -9,6 +9,7 @@ import pytest
 
 from backend.campaign import inventory
 from backend.core.database import neo4j_session
+from backend.player import reader as visibility
 
 PREFIX = "pytest-inv2"
 SLUG = f"{PREFIX}-camp"
@@ -238,3 +239,61 @@ class TestPlayerVisibleHistory:
         found = graph.execute_read(lambda tx: inventory.provenance(
             tx, slug=SLUG, item=SWORD))
         assert [f["holder"] for f in found] == ["Ismark", "Ireena"]
+
+
+class TestPocketsHonourTheAlias:
+    PREFIX = "pytest-invalias"
+    SLUG = f"{PREFIX}-camp"
+    AMULET = f"{PREFIX}:e-amulet"
+    HOLDER = f"{PREFIX}:e-holder"
+
+    @pytest.fixture
+    def pockets(self):
+        with neo4j_session() as session:
+            def clean(s):
+                s.run("MATCH (n) WHERE n.campaign = $c DETACH DELETE n",
+                      {"c": self.SLUG}).consume()
+                s.run("MATCH (n) WHERE n.id STARTS WITH $p DETACH DELETE n",
+                      {"p": self.PREFIX}).consume()
+                s.run("MATCH (c:Campaign {slug:$c}) DETACH DELETE c",
+                      {"c": self.SLUG}).consume()
+
+            clean(session)
+            session.run(
+                "CREATE (:Campaign {slug:$slug, campaign:$slug, name:'P'}) "
+                "CREATE (:Entity:ITEM {id:$item, plane:'canon', "
+                "  name:'Holy Symbol of Ravenkind'}) "
+                "CREATE (:Entity:NPC {id:$npc, plane:'canon', name:'Rahadin'})",
+                {"slug": self.SLUG, "item": self.AMULET, "npc": self.HOLDER},
+            ).consume()
+            yield session
+            clean(session)
+
+    def test_the_party_ledger_shows_the_name_the_table_learned(self, pockets):
+        """Channel 9: PARTY_LEDGER returned `item.name` raw."""
+        pockets.execute_write(lambda tx: visibility.reveal(
+            tx, slug=self.SLUG, target=self.AMULET,
+            as_name="a strange amulet"))
+        pockets.execute_write(lambda tx: inventory.give(
+            tx, slug=self.SLUG, item=self.AMULET,
+            holder=inventory.party_id(self.SLUG)))
+        rows = pockets.execute_read(lambda tx: inventory.party_ledger(
+            tx, slug=self.SLUG))
+        assert rows and rows[0]["name"] == "a strange amulet"
+        assert "Ravenkind" not in str(rows)
+
+    def test_provenance_names_holders_as_the_table_met_them(self, pockets):
+        """Channel 8: PROVENANCE_PLAYER returned `holder.name` raw."""
+        pockets.execute_write(lambda tx: visibility.reveal(
+            tx, slug=self.SLUG, target=self.HOLDER, as_name="The Dusk Elf"))
+        pockets.execute_write(lambda tx: inventory.give(
+            tx, slug=self.SLUG, item=self.AMULET, holder=self.HOLDER,
+            at_session="s2"))
+        pockets.execute_write(lambda tx: inventory.give(
+            tx, slug=self.SLUG, item=self.AMULET,
+            holder=inventory.party_id(self.SLUG), at_session="s4"))
+        rows = pockets.execute_read(lambda tx: inventory.provenance_player(
+            tx, slug=self.SLUG, item=self.AMULET))
+        holders = {r["holder"] for r in rows}
+        assert "The Dusk Elf" in holders
+        assert "Rahadin" not in str(rows)

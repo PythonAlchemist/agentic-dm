@@ -219,3 +219,61 @@ class TestTheDMsNotesStayTheDMs:
             dm_query="MATCH (e:Entity {id:$id}) RETURN e.invented AS invented",
             dm_params={"id": STRAHD}))
         assert found["invented"] == '["his name"]'
+
+
+class TestTheAliasHoldsAtTheFarEnd:
+    """CAST_PLAYER coalesces the grant's alias; these queries did not."""
+
+    FAR = f"{PREFIX}:e-far"
+
+    def _dusk_elf(self, graph):
+        graph.run(
+            "MATCH (c:Campaign {slug:$slug}), (s:Entity {id:$strahd}) "
+            "CREATE (far:Entity:NPC {id:$far, plane:'canon', name:'Rahadin'}) "
+            "CREATE (far)-[:SERVES {status:'accepted'}]->(s)",
+            {"slug": SLUG, "strahd": STRAHD, "far": self.FAR}).consume()
+        _reveal(graph, STRAHD)
+        _reveal(graph, self.FAR, as_name="The Dusk Elf")
+
+    def test_a_neighbours_connections_use_the_alias(self, graph):
+        """Channel 3: Strahd's own dossier named Rahadin in rendered text."""
+        self._dusk_elf(graph)
+        card = _card(graph, "ana")
+        others = {c["other"] for c in card["connections"]}
+        assert "The Dusk Elf" in others
+        assert "Rahadin" not in str(card), (
+            "the true name is in a name field of the neighbour's card")
+
+    def test_a_sections_mentions_use_the_alias(self, graph):
+        """Channel 4, the mention half: `name` is a name field and takes the
+        alias. `surface` exists to match the printed prose and is out of
+        scope where a real surface was recorded -- but its last-resort
+        fallback must fall back to the ALIASED name, not the true one."""
+        self._dusk_elf(graph)
+        graph.run(
+            "MATCH (far:Entity {id:$far}), (sec:Section {id:$sec}) "
+            "CREATE (m:Mention {id:$m})-[:REFERS_TO]->(far) "
+            "CREATE (m)-[:IN_SECTION]->(sec)",
+            {"far": self.FAR, "sec": KNOWN, "m": f"{self.FAR}@{KNOWN}"},
+        ).consume()
+        _reveal(graph, KNOWN)
+        row = graph.execute_read(lambda tx: visibility.section_for(
+            tx, slug=SLUG, reader="ana", section_id=KNOWN,
+            dm_query="RETURN 1", dm_params={}))
+        named = [m for m in row["mentions"] if m["entity_id"] == self.FAR]
+        assert named and named[0]["name"] == "The Dusk Elf"
+        assert named[0]["surface"] == "The Dusk Elf"
+
+    def test_a_sections_connections_use_the_alias_at_both_ends(self, graph):
+        self._dusk_elf(graph)
+        for eid in (STRAHD, self.FAR):
+            graph.run(
+                "MATCH (e:Entity {id:$e}), (sec:Section {id:$sec}) "
+                "MERGE (m:Mention {id:$m})-[:REFERS_TO]->(e) "
+                "MERGE (m)-[:IN_SECTION]->(sec)",
+                {"e": eid, "sec": KNOWN, "m": f"{eid}@{KNOWN}"}).consume()
+        _reveal(graph, KNOWN)
+        row = graph.execute_read(lambda tx: visibility.section_for(
+            tx, slug=SLUG, reader="ana", section_id=KNOWN,
+            dm_query="RETURN 1", dm_params={}))
+        assert "Rahadin" not in str(row["connections"])

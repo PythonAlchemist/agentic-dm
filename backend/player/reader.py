@@ -136,14 +136,25 @@ RETURN e.id AS entity_id,
          WHERE NOT type(r) IN $plumbing
            AND ((c)-[:REVEALED]->(far) OR """ + public_clause("far") + """)
          | {dir: 'out', rel: type(r), status: r.status,
-            other: far.name, other_id: far.id,
+            // THE NAME THE TABLE KNOWS THE FAR END BY -- the same coalesce
+            // CAST_PLAYER makes. Without it, a revealed neighbour's dossier
+            // printed the aliased entity's true name in its Connections rail.
+            other: CASE WHEN coalesce(
+                     [(c)-[gf:REVEALED]->(far) | gf.as_name][0], '') <> ''
+                   THEN [(c)-[gf:REVEALED]->(far) | gf.as_name][0]
+                   ELSE far.name END,
+            other_id: far.id,
             other_labels: labels(far), other_plane: far.plane}]
        +
        [(e)<-[r]-(near:Entity)
          WHERE NOT type(r) IN $plumbing
            AND ((c)-[:REVEALED]->(near) OR """ + public_clause("near") + """)
          | {dir: 'in', rel: type(r), status: r.status,
-            other: near.name, other_id: near.id,
+            other: CASE WHEN coalesce(
+                     [(c)-[gn:REVEALED]->(near) | gn.as_name][0], '') <> ''
+                   THEN [(c)-[gn:REVEALED]->(near) | gn.as_name][0]
+                   ELSE near.name END,
+            other_id: near.id,
             other_labels: labels(near), other_plane: near.plane}]
        AS connections
 """
@@ -160,11 +171,13 @@ MATCH (c:Campaign {slug:$slug}), (s:Section {id:$id})
 WHERE (c)-[:REVEALED]->(s) OR """ + public_clause("s") + """
 OPTIONAL MATCH (named:Entity)<-[:REFERS_TO]-(m:Mention)-[:IN_SECTION]->(s)
 WHERE (c)-[:REVEALED]->(named) OR """ + public_clause("named") + """
+OPTIONAL MATCH (c)-[gn:REVEALED]->(named)
 OPTIONAL MATCH (named)-[edge]->(far:Entity)
 WHERE ((c)-[:REVEALED]->(far) OR """ + public_clause("far") + """)
   AND (far)<-[:REFERS_TO]-(:Mention)-[:IN_SECTION]->(s)
   AND coalesce(edge.status,'') <> 'rejected'
   AND NOT type(edge) IN $plumbing
+OPTIONAL MATCH (c)-[gf:REVEALED]->(far)
 RETURN s.id AS section_id, s.heading AS heading, s.text AS text,
        s.plane AS plane, s.kind AS kind,
        null AS describes, null AS chapter,
@@ -173,13 +186,27 @@ RETURN s.id AS section_id, s.heading AS heading, s.text AS text,
        s.edited AS edited,
        [] AS cites,
        collect(DISTINCT {
-         entity_id: named.id, name: named.name, kind: named.kind,
+         entity_id: named.id,
+         name: CASE WHEN coalesce(gn.as_name, '') <> ''
+               THEN gn.as_name ELSE named.name END,
+         kind: named.kind,
          plane: named.plane,
-         surface: coalesce(m.display_name, m.surface, named.name)
+         // THE PRINTED FORM WINS -- `surface` must match the prose so the
+         // reader can underline it, and the prose is conceded under the
+         // 2026-09-09 ruling. Only the LAST-RESORT fallback (no recorded
+         // surface at all) is aliased: it was never the printed form, just
+         // a guess, and the guess must not out the alias.
+         surface: coalesce(m.display_name, m.surface,
+                           CASE WHEN coalesce(gn.as_name, '') <> ''
+                           THEN gn.as_name ELSE named.name END)
        }) AS mentions,
        collect(DISTINCT {
-         from: named.name, from_id: named.id,
-         rel: type(edge), to: far.name,
+         from: CASE WHEN coalesce(gn.as_name, '') <> ''
+               THEN gn.as_name ELSE named.name END,
+         from_id: named.id,
+         rel: type(edge),
+         to: CASE WHEN coalesce(gf.as_name, '') <> ''
+             THEN gf.as_name ELSE far.name END,
          to_id: far.id, plane: far.plane, status: edge.status
        }) AS connections
 """

@@ -92,13 +92,23 @@ ORDER BY item.name
 #: every holder, so a player reading it would learn that somebody called Strahd
 #: is carrying a tome -- an NPC's pockets are the DM's material, and the
 #: sentence "party inventory" already says whose this is.
+#: THE ITEM PRINTS UNDER THE NAME THE TABLE LEARNED IT BY -- the same ruling
+#: CAST_PLAYER makes on `g.as_name`. An item handed to the party under an
+#: alias -- or before ever being revealed -- showed its true `item.name`;
+#: the grant's `as_name` now wins. An item with no grant has no alias to
+#: honour and keeps its name, which is the DM's own act of handing it over.
 PARTY_LEDGER = """
+MATCH (c:Campaign {slug:$slug})
 MATCH (holder:Entity {id:$party})-[h:HOLDS {campaign:$slug}]->(item:Entity)
 WHERE h.until_session IS NULL
+OPTIONAL MATCH (c)-[gi:REVEALED]->(item)
 RETURN holder.id AS holder_id, holder.name AS holder,
-       item.id AS item_id, item.name AS name, item.plane AS plane,
+       item.id AS item_id,
+       CASE WHEN coalesce(gi.as_name, '') <> '' THEN gi.as_name
+            ELSE item.name END AS name,
+       item.plane AS plane,
        h.since_session AS since_session, coalesce(h.note, '') AS note
-ORDER BY item.name
+ORDER BY name
 """
 
 #: Everything this table is holding, whoever is holding it.
@@ -234,6 +244,10 @@ def provenance(tx, *, slug: str, item: str) -> list[dict]:
 #: accident. The same reader should note that the item gate above has a PC
 #: shaped hole of its own: an item only ever held by this table's PCs is not
 #: "party held", so it would fall outside both clauses.
+#: THE HOLDER PRINTS UNDER THE NAME THE TABLE MET THEM BY -- the same
+#: coalesce CAST_PLAYER makes on `g.as_name`. A holder handed over before
+#: ever being revealed, or revealed with no alias, has no grant here and
+#: keeps `holder.name`.
 PROVENANCE_PLAYER = """
 MATCH (c:Campaign {slug:$slug}), (item:Entity {id:$item})
 WHERE (c)-[:REVEALED]->(item)
@@ -242,9 +256,13 @@ WHERE (c)-[:REVEALED]->(item)
    }
 MATCH (holder:Entity)-[h:HOLDS {campaign:$slug}]->(item)
 WHERE holder.id = $party OR (c)-[:REVEALED]->(holder)
-RETURN holder.id AS holder_id, holder.name AS holder,
+OPTIONAL MATCH (c)-[gh:REVEALED]->(holder)
+WITH holder, h,
+     CASE WHEN coalesce(gh.as_name, '') <> '' THEN gh.as_name
+          ELSE holder.name END AS holder_name
+RETURN holder.id AS holder_id, holder_name AS holder,
        h.since_session AS since_session, h.until_session AS until_session
-ORDER BY h.since_session, holder.name
+ORDER BY h.since_session, holder_name
 """
 
 
