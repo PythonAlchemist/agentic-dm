@@ -27,12 +27,13 @@ SLUG = "test-rooms-table"
 #: `:Entity` the campaign-owned sweep below never reaches on its own.
 #:
 #: `pytest-cos:strahd-von-zarovich` IS SHAPED LIKE A CANON ID AND IS NOT ONE.
-#: The `xfail` below needs an id minted from a name -- that is the whole thing
-#: it is about -- but `cos:strahd-von-zarovich` is a REAL node in a database
-#: holding two published books, and this file's teardown deletes every id in
-#: this list by name. A prefix nobody's canon uses keeps the shape (`<book>:
-#: <name-slug>`) without putting the real Strahd one misconfigured NEO4J_URI
-#: away from a DETACH DELETE.
+#: `test_an_aliased_canon_shaped_id_still_shows_the_alias_as_the_name` below
+#: needs an id minted from a name -- that is the whole thing it is about --
+#: but `cos:strahd-von-zarovich` is a REAL node in a database holding two
+#: published books, and this file's teardown deletes every id in this list by
+#: name. A prefix nobody's canon uses keeps the shape (`<book>:<name-slug>`)
+#: without putting the real Strahd one misconfigured NEO4J_URI away from a
+#: DETACH DELETE.
 MINTED_ENTITY_IDS = [
     "e-met", "e-unmet", "e-alias", "e-inv", "e-route", "e-face",
     "e-canon-plane", "e-yours-plane", "e-alias-amulet",
@@ -124,8 +125,10 @@ def test_the_cast_uses_the_name_the_table_learned(table):
     # not in the payload at all" over `str(row)`, and passed only because the
     # fixture id is `e-alias`. On real data `CAST_PLAYER` returns `e.id`, and
     # canon ids are minted from names (`canon/spine.py` --
-    # `cos:strahd-von-zarovich`), so the row DOES carry it. The `xfail` below
-    # makes that sweeping claim on a canon-shaped id, where it fails honestly.
+    # `cos:strahd-von-zarovich`), so the row DOES carry it. Under the
+    # 2026-09-09 ruling that is not a leak this product defends against; see
+    # `test_an_aliased_canon_shaped_id_still_shows_the_alias_as_the_name`
+    # below for the guarantee actually made on an id shaped like a real one.
     assert "Strahd" not in row["name"], "the name field is the alias, never the true one"
 
 
@@ -160,29 +163,17 @@ def test_the_cast_reports_plane_not_as_name(table):
 
 
 @pytest.mark.neo4j
-@pytest.mark.xfail(
-    strict=True,
-    reason="ESCALATED AND UNANSWERED: `CAST_PLAYER` returns `e.id`, and canon "
-           "ids are minted from names (`canon/spine.py`), so an aliased canon "
-           "entity ships its own name in its key. The same is true of "
-           "`REVEALED` and `ENTITY_PLAYER` -- it is pre-existing, not "
-           "introduced by the Cast room -- and a surrogate id would change the "
-           "contract for `/e/{id}`, `entity_for`, `reveal` and `conceal` at "
-           "once. That is the owner's call, not this branch's, so the claim "
-           "ships as a red test rather than as a green one that is false. The "
-           "day the question is answered this becomes the regression test.",
-)
-def test_the_cast_carries_no_trace_of_the_true_name(table):
-    """The sweeping claim, on an id shaped the way real ones are.
-
-    `test_the_cast_uses_the_name_the_table_learned` used to assert this over
-    `str(row)` and passed only because its fixture id is `e-alias`. Nothing
-    about the query changed to make that true; the fixture was just not shaped
-    like production. Here it is, shaped like production.
-
-    LOWERCASED, because canon ids are slugs: `"Strahd" not in str(row)` is
-    green even on `cos:strahd-von-zarovich`, which is the second way that
-    assertion was reassuring without being a test of anything.
+def test_an_aliased_canon_shaped_id_still_shows_the_alias_as_the_name(table):
+    """THE RULING (2026-09-09): an alias is a display convenience, not a
+    secret. Canon ids are minted from names, the players own the book, and a
+    player reading `cos:strahd-von-zarovich` out of a URL is not a threat
+    this product defends against. What IS guaranteed -- and what this test
+    holds -- is that every field the product renders as a NAME carries the
+    name the table learned. The strict xfail that stood here asserted the
+    stronger claim ("no trace of the true name anywhere in the payload"),
+    which is exactly the secrecy the ruling declines: it is gone, and this
+    is the regression test for the guarantee we actually make, on an id
+    shaped the way real ones are.
     """
     with neo4j_session() as s:
         s.run(
@@ -193,9 +184,11 @@ def test_the_cast_carries_no_trace_of_the_true_name(table):
             {"slug": SLUG},
         )
         found = reader.cast_for(s, slug=SLUG, reader="somebody")
-    row = next(r for r in found if r["name"] == "the coachman")
-    assert "strahd" not in str(row).lower(), (
-        "the true name must not be in the payload at all")
+    row = next(r for r in found
+               if r["id"] == "pytest-cos:strahd-von-zarovich")
+    assert row["name"] == "the coachman"
+    assert row["as_name"] == "the coachman"
+    assert "strahd" not in row["name"].lower()
 
 
 @pytest.mark.neo4j

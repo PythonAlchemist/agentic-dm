@@ -228,11 +228,12 @@ RETURN s.id AS section_id, s.heading AS heading, s.text AS text,
 #:
 #:   1. `id`. Canon ids are minted from names (`canon/spine.py` --
 #:      `cos:strahd-von-zarovich`), so an aliased canon entity ships its own
-#:      name in its key. A surrogate id would change the contract for
-#:      `/e/{id}`, `entity_for`, `reveal` and `conceal` all at once, so it is
-#:      escalated to the owner and unanswered -- see the `xfail` in
-#:      `tests/test_api/test_rooms.py` that becomes the regression test the day
-#:      it is answered.
+#:      name in its key.
+#:      RULED, 2026-09-09: an alias is a display convenience, not a secret.
+#:      The id may carry the slug -- the players own the book, and a
+#:      surrogate-handle layer was priced and declined. The guarantee is
+#:      narrower and real: every field rendered as a NAME carries the name
+#:      the table learned. `tests/test_api/test_rooms.py` holds it.
 #:   2. `blurb`, which is `e.role` -- DM-authored prose that can name somebody
 #:      as surely as an id can ("Strahd's coachman").
 #:

@@ -71,10 +71,10 @@ OWNERSHIP_CHECKS = frozenset({"guard", "dm_only", "_may_move", "may_touch"})
 PLAYER_WRITES = frozenset({"answer_sitting"})
 
 
-def _handlers() -> list[ast.FunctionDef]:
-    """Every route function in the module, with its HTTP verbs."""
+def _handlers(paths: tuple[Path, ...] = ROUTES) -> list[tuple[ast.FunctionDef, set]]:
+    """Every route function in the modules, with its HTTP verbs."""
     found = []
-    for path in ROUTES:
+    for path in paths:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in tree.body:
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -183,6 +183,91 @@ class TestEveryWriteRouteIsGuarded:
         names = {node.name for node, _ in _handlers()}
         assert READ_ONLY_POSTS <= names
         assert PLAYER_WRITES <= names
+
+
+#: Every router with an HTTP surface, for the READ sweep. Wider than `ROUTES`:
+#: the write sweep has no business in `access.py` (its routes are open by
+#: design and would all "fail" it), but the read sweep's question -- CAN this
+#: handler ask who is calling -- is asked of every route the app serves.
+ALL_ROUTE_FILES: tuple[Path, ...] = (
+    Path("backend/api/routes/access.py"),
+    Path("backend/api/routes/lab.py"),
+    *ROUTES,
+)
+
+#: Handlers that take no `Request` ON PURPOSE. Every entry needs a reason a
+#: reviewer can reject; a name here without one is a hole. THE LIST IS THE
+#: DECISION RECORD -- deleting a route must delete its row (enforced below),
+#: and adding a Request-less route means arguing a new row past review.
+UNGATED_BY_DESIGN: dict[str, str] = {
+    "login": (
+        "open by design, outside /api: how a returning player gets a token "
+        "back. Gated, nobody with an account could ever sign in again. "
+        "Returns no book text; one 401 message avoids account enumeration."),
+    "read_invite": (
+        "open by design, outside /api: an invited stranger holds no "
+        "credential yet and must be told whose game they were asked to "
+        "join. Needs a DM-minted code; returns campaign name and inviter "
+        "only."),
+    "accept_invite": (
+        "open by design, outside /api: consumes a single-use DM-minted "
+        "code and CREATES the credential it would otherwise demand."),
+    "config": (
+        "model list, prices, loaded-book titles and chapter counts, seed "
+        "example subjects. Mild deployment metadata; no campaign material "
+        "and no answer that differs by reader."),
+    "read_log": (
+        "safe by construction: it reports grants, and a grant IS the "
+        "permission -- there is nothing in it a reader was not already "
+        "allowed to see. The as_name coalesce is in the LOG query itself."),
+    "list_books": (
+        "book slugs, titles and chapter counts -- the shelf, not the "
+        "prose. The picker needs it before a campaign exists."),
+    "read_asset": (
+        "bytes behind a content-addressed id (sha256, 256 bits): "
+        "unguessable while nothing ungated hands ids out, which the "
+        "/portraits gate now guarantees. Gating it would also break the "
+        "immutable-cache contract player browsers already hold."),
+}
+
+
+class TestEveryRouteKnowsItsCaller:
+    """The read sibling of the write sweep above: a route that takes no
+    `Request` CANNOT ask who is calling and serves everyone the DM-shaped
+    payload. Fourteen of those became the player-boundary audit; this makes
+    the fifteenth a red test on the day it is written."""
+
+    def test_there_are_routes_to_check(self):
+        assert len(_handlers(ALL_ROUTE_FILES)) > 30
+
+    def test_every_route_can_ask_who_is_calling(self):
+        missing = []
+        for node, _verbs in _handlers(ALL_ROUTE_FILES):
+            if node.name in UNGATED_BY_DESIGN:
+                continue
+            annotations = {
+                a.annotation.id
+                for a in [*node.args.args, *node.args.kwonlyargs]
+                if isinstance(a.annotation, ast.Name)
+            }
+            if "Request" not in annotations:
+                missing.append(node.name)
+        assert not missing, (
+            "routes that cannot ask who is calling (take no Request) and are "
+            f"not argued onto UNGATED_BY_DESIGN: {missing}")
+
+    def test_the_allowlist_names_only_routes_that_exist(self):
+        """A stale entry would silently exempt the next function to take
+        its name -- the same discipline READ_ONLY_POSTS keeps."""
+        names = {node.name for node, _ in _handlers(ALL_ROUTE_FILES)}
+        assert set(UNGATED_BY_DESIGN) <= names, (
+            set(UNGATED_BY_DESIGN) - names)
+
+    def test_every_exemption_states_its_reason(self):
+        for name, reason in UNGATED_BY_DESIGN.items():
+            assert len(reason.split()) >= 8, (
+                f"{name}: an allow-list entry without an argued reason "
+                "is a hole")
 
 
 class TestTheRule:
