@@ -282,10 +282,11 @@ function DmParty({ campaign }: { campaign: string }) {
  * THE ROSTER NAMES PEOPLE, IT DOES NOT PUBLISH THEIR EMAIL. `seat.reader` is
  * whatever `auth.identify` resolved, and for an account-seated player that
  * falls through to `identity.who_holds` -- "the email behind this token
- * fingerprint". Until this room existed it rendered in exactly one place, the
- * DM's own Setup tab; here it would show every teammate's address to every
- * player, which is a thing a roster does not need to do to be a roster.
- * `atTable` below prints the local part. The precedent is one component away:
+ * fingerprint". `/seats` now shapes this away from the server itself:
+ * `_seat_name` in `table.py` hands a non-DM seat the local part only, in the
+ * same `reader` field, so this room shows every teammate a name rather than
+ * an address. `atTable` below is defence in depth on top of that, a no-op on
+ * the local part it now receives. The precedent is one component away:
  * `Sittings` says "3 of 5" rather than naming who answered.
  *
  * DROP ASKS TWICE, BECAUSE THE GRAPH CANNOT ASK AGAIN. From this chair the
@@ -569,10 +570,10 @@ function Picker({
  *  did not publish to each other by sitting down. Truncating rather than
  *  hashing keeps the row readable -- "kira" is who they are at this table.
  *
- *  NOT A FIX FOR `/seats` ITSELF, which still hands the full address to
- *  anybody who asks; that hole is `list_seats` taking no `Request` at all, and
- *  it is filed rather than patched here. This only stops the screen from
- *  printing what it was handed. */
+ *  `/seats` NOW DERIVES THE DISPLAY NAME SERVER-SIDE for non-DM seats
+ *  (`_seat_name` in `table.py`), so the address never reaches this screen in
+ *  the first place. `atTable` remains as defence in depth -- and is a no-op
+ *  on the local part it now receives. */
 function atTable(reader: string): string {
   const at = reader.indexOf('@')
   return at === -1 ? reader : reader.slice(0, at)

@@ -773,10 +773,14 @@ export interface SessionRow {
   id: string
   number: number
   title: string
-  status: string
+  /** DM payload only. */
+  status?: string
   held_on: string
-  planned: number
-  covered: number
+  /** DM payload only. */
+  planned?: number
+  /** DM payload only. */
+  covered?: number
+  open?: boolean
 }
 
 export interface Scene {
@@ -886,9 +890,11 @@ export interface BookRow {
 export interface Settings {
   slug: string
   name: string
-  owner: string
+  /** DM payload only. */
+  owner?: string
   books: string[]
-  premise: string
+  /** DM payload only. */
+  premise?: string
 }
 
 export interface Grant {

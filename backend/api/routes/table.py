@@ -257,12 +257,26 @@ def list_books() -> dict:
 
 
 @router.get("/settings")
-def read_settings(campaign: str) -> dict:
+def read_settings(http: Request, campaign: str) -> dict:
+    """The table's record, shaped for the chair that asked.
+
+    THE PREMISE IS PROSE, AND PROSE GOES THROUGH THE GRANT DOOR. It is stored
+    as a Section (`hb:<slug>:the-premise`), mention-scanned like any other,
+    and routinely names the villain -- so it reaches a player the way any
+    section does: by being REVEALED, never by riding along on settings.
+    `owner` is the DM's login identity (an email on account deployments) and
+    is nobody else's to read.
+    """
     with read_only_session() as session:
         try:
-            return setup.settings(session, slug=campaign)
+            found = setup.settings(session, slug=campaign)
         except ValueError as bad:
             raise HTTPException(status_code=404, detail=str(bad)) from bad
+        if player.audience(session, slug=campaign,
+                           reader=_reader(http)) == player.DM:
+            return found
+    return {"slug": found["slug"], "name": found["name"],
+            "books": found["books"]}
 
 
 @router.post("/create")
@@ -341,10 +355,32 @@ class SeatRequest(BaseModel):
     role: str
 
 
+def _seat_name(reader: str) -> str:
+    """The name to put on a chair, for anyone who is not the DM.
+
+    THE LOCAL PART, AND THE WHOLE STRING WHEN THERE IS NO `@` -- the same
+    ruling `atTable` in `party/page.tsx` makes, moved to where the payload is
+    shaped so the address never leaves the server. A roster needs to tell six
+    people apart; the domain is contact information they did not publish to
+    each other by sitting down. Two players sharing a local part collide into
+    one label, which the client-side twin already accepted.
+    """
+    return reader.split("@", 1)[0]
+
+
 @router.get("/seats")
-def list_seats(campaign: str) -> dict:
+def list_seats(http: Request, campaign: str) -> dict:
+    """Everyone with a chair. The DM gets exact reader strings (unseating
+    needs them); everyone else gets a display name -- see `_seat_name`."""
     with read_only_session() as session:
-        return {"seats": roles.seated(session, slug=campaign)}
+        as_dm = player.audience(
+            session, slug=campaign, reader=_reader(http)) == player.DM
+        seats = roles.seated(session, slug=campaign)
+    if as_dm:
+        return {"seats": seats}
+    return {"seats": [
+        {"reader": _seat_name(s["reader"]), "role": s["role"]}
+        for s in seats]}
 
 
 @router.get("/me")
@@ -422,9 +458,27 @@ class SceneRequest(BaseModel):
 
 
 @router.get("/sessions")
-def list_sessions(campaign: str) -> dict:
+def list_sessions(http: Request, campaign: str) -> dict:
+    """Every session, newest first -- with the DM's prep signals kept back
+    from the seats that would read them as spoilers.
+
+    `planned`/`covered`/`status` ARE THE DM'S DASHBOARD: `planned > covered`
+    says "there is more tonight" before it happens. `title` STAYS, as a
+    documented mild leak -- the player Tonight room renders it for every
+    night the table sat through, and a played night's title is table-facing
+    copy. A DM who titles an UNPLAYED session after its twist is naming the
+    twist on a player surface, and that is theirs to mind.
+    """
     with read_only_session() as session:
-        return {"sessions": sessions.sessions(session, slug=campaign)}
+        as_dm = player.audience(
+            session, slug=campaign, reader=_reader(http)) == player.DM
+        rows = sessions.sessions(session, slug=campaign)
+    if as_dm:
+        return {"sessions": rows}
+    return {"sessions": [
+        {"id": r["id"], "number": r["number"], "title": r["title"],
+         "held_on": r["held_on"], "open": r["open"]}
+        for r in rows]}
 
 
 @router.post("/session")

@@ -620,3 +620,53 @@ class TestHomebrewIsTheOwnersDesk:
                   {"c": other}).consume()
         assert SLUG in slugs, "a player's own table is theirs to see"
         assert other not in slugs, "somebody else's table leaked into the list"
+
+
+class TestTheTableRecordIsShapedForTheSeat:
+    def test_settings_drop_the_owner_and_the_premise(self, table):
+        found = _as(PLAYER_TOKEN).get(
+            "/api/table/settings", params={"campaign": SLUG}).json()
+        assert found["slug"] == SLUG and found["name"] == "Gate"
+        assert "owner" not in found, "the DM's login identity leaked"
+        assert "premise" not in found, (
+            "the premise is prose; prose goes through the grant door")
+
+    def test_the_dm_keeps_owner_and_premise(self, table):
+        found = _as(DM_TOKEN).get(
+            "/api/table/settings", params={"campaign": SLUG}).json()
+        assert found["owner"] == "ana" and "premise" in found
+
+    def test_seats_show_a_player_the_local_part_only(self, table):
+        with neo4j_session() as s:
+            s.execute_write(lambda tx: roles.seat(
+                tx, slug=SLUG, reader="kira@example.com", role=roles.PLAYER))
+        got = _as(PLAYER_TOKEN).get(
+            "/api/table/seats", params={"campaign": SLUG})
+        assert "kira@example.com" not in got.text, "a teammate's email leaked"
+        readers = [s["reader"] for s in got.json()["seats"]]
+        assert "kira" in readers and "ben" in readers
+
+    def test_the_dm_keeps_the_exact_reader_strings(self, table):
+        """Unseating needs the exact string; truncating the DM's view would
+        break their own settings screen."""
+        with neo4j_session() as s:
+            s.execute_write(lambda tx: roles.seat(
+                tx, slug=SLUG, reader="kira@example.com", role=roles.PLAYER))
+        readers = [s["reader"] for s in _as(DM_TOKEN).get(
+            "/api/table/seats", params={"campaign": SLUG}).json()["seats"]]
+        assert "kira@example.com" in readers
+
+    def test_sessions_drop_the_dms_prep_signals(self, table):
+        _as(DM_TOKEN).post("/api/table/session", json={"campaign": SLUG})
+        rows = _as(PLAYER_TOKEN).get(
+            "/api/table/sessions", params={"campaign": SLUG}).json()["sessions"]
+        assert rows, "the session itself must still be listed"
+        for row in rows:
+            assert set(row) == {"id", "number", "title", "held_on", "open"}, (
+                "planned/covered/status telegraph the DM's prep")
+
+    def test_the_dm_keeps_the_counts(self, table):
+        _as(DM_TOKEN).post("/api/table/session", json={"campaign": SLUG})
+        rows = _as(DM_TOKEN).get(
+            "/api/table/sessions", params={"campaign": SLUG}).json()["sessions"]
+        assert "planned" in rows[0] and "covered" in rows[0]

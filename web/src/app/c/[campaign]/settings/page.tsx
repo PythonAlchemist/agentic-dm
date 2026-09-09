@@ -44,7 +44,7 @@ export default function SettingsPage() {
       .then((found) => {
         setSettings(found)
         setName(found.name)
-        setPremise(found.premise)
+        setPremise(found.premise ?? '')
       })
       .catch((error) => setFailed(String(error)))
     tableAPI.seats(campaign).then((r) => setSeats(r.seats)).catch(() => undefined)
