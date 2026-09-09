@@ -358,12 +358,13 @@ exactly as it is.
 Extend the component docstring with the ruling:
 
 ```
- * FIVE ROOMS, NOT SIX. Character is missing on purpose: 4 of 5 of this
- * table's D&D Beyond characters are private, and the authenticated scrape
- * returns race, class and ability scores and nothing a sheet needs. A nav
- * item leading to a room that fails for most of the table is the same
- * mistake as the locked doors this fork exists to remove -- it just fails
- * later. It lands when `ddb-mcp` can read a full sheet.
+ * FOUR ROOMS, NOT SIX, and both absences are the same argument as the fork
+ * itself. CHARACTER is blocked: 4 of 5 of this table's D&D Beyond sheets are
+ * private and the authenticated scrape returns race, class and ability
+ * scores, nothing a sheet needs. MAPS has no index route to land on. A nav
+ * item that fails for most of the table, or that 404s, is the locked door
+ * this fork exists to remove -- it just fails later. Character lands when
+ * `ddb-mcp` can read a full sheet; Maps lands with the next plan.
 ```
 
 Read the file before editing: the `Tab` component, the `runs` boolean and the
