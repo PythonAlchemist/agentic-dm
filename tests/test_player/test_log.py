@@ -10,6 +10,8 @@ PREFIX = "pytest-log"
 SLUG = f"{PREFIX}-camp"
 NPC = f"{PREFIX}:ismark"
 SCENE = f"{PREFIX}:the-village"
+HOMEBREW = f"{PREFIX}:the-coachman"
+NO_PLANE = f"{PREFIX}:the-stranger"
 
 
 @pytest.fixture
@@ -28,8 +30,12 @@ def graph():
             "CREATE (:Campaign {slug:$slug, name:'Log', campaign:$slug}) "
             "CREATE (:Entity:NPC {id:$n, plane:'canon', name:'Ismark'}) "
             "CREATE (:Section {id:$s, plane:'canon', heading:'The Village', "
-            "  text:'Mist.'})",
-            {"slug": SLUG, "n": NPC, "s": SCENE}).consume()
+            "  text:'Mist.'}) "
+            "CREATE (:Entity:NPC {id:$h, plane:'campaign', "
+            "  name:'the coachman'}) "
+            "CREATE (:Entity:NPC {id:$u, name:'a stranger'})",
+            {"slug": SLUG, "n": NPC, "s": SCENE, "h": HOMEBREW,
+             "u": NO_PLANE}).consume()
         yield session
         clean(session)
 
@@ -88,6 +94,34 @@ class TestWhatItShows:
         learned = graph.execute_read(
             lambda tx: visibility.log(tx, slug=SLUG))[0]["learned"]
         assert sorted(x["kind"] for x in learned) == ["scene", "who"]
+
+    def test_a_learned_row_carries_its_plane(self, graph):
+        """The Journal is the one screen whose whole job is telling the book
+        from the table; a row that cannot say which plane it came from cannot
+        keep that promise. `cast/page.tsx` and `Tonight.tsx` both read this
+        same field off their own rows -- the Journal gets it too."""
+        _open(graph)
+        for target in (NPC, HOMEBREW):
+            graph.execute_write(lambda tx, t=target: visibility.reveal(
+                tx, slug=SLUG, target=t))
+        learned = graph.execute_read(
+            lambda tx: visibility.log(tx, slug=SLUG))[0]["learned"]
+        by_id = {x["id"]: x["plane"] for x in learned}
+        assert by_id[NPC] == "canon"
+        assert by_id[HOMEBREW] == "campaign"
+
+    def test_a_node_the_graph_never_gave_a_plane_reports_one_empty(self, graph):
+        """`coalesce(t.plane, '')` -- an absent plane is a row that still
+        exists, not a row that vanishes or crashes the read. The frontend's
+        own guard (`row.plane && <SourceMark .../>`) is what turns this empty
+        string into no mark at all; this only proves the field is never
+        missing outright."""
+        _open(graph)
+        graph.execute_write(lambda tx: visibility.reveal(
+            tx, slug=SLUG, target=NO_PLANE))
+        learned = graph.execute_read(
+            lambda tx: visibility.log(tx, slug=SLUG))[0]["learned"]
+        assert learned[0]["plane"] == ""
 
     def test_it_shows_the_name_the_table_knows(self, graph):
         """The log is what the PLAYERS remember, so it uses their word for it."""

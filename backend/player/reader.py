@@ -333,6 +333,13 @@ def revealed(tx, *, slug: str) -> list[dict]:
 #: IT IS SAFE FOR PLAYERS BY CONSTRUCTION. It reports grants, and a grant IS
 #: the permission -- there is nothing here a reader could see that they were
 #: not already allowed to see.
+#:
+#: `plane` RIDES ALONG FOR THE SAME REASON `CAST_PLAYER` ABOVE CARRIES IT ON
+#: `e.plane`. The Journal is the one screen whose entire job is telling the
+#: book from the table, with no other surface behind it doing that for these
+#: rows, so a row with no `plane` cannot say which -- `coalesce(t.plane, '')`,
+#: so a node the graph never gave one still returns a row, empty rather than
+#: absent, the same shape `cast_for` reads for its own members.
 LOG = """
 MATCH (c:Campaign {slug:$slug})-[g:REVEALED]->(t)
 OPTIONAL MATCH (s:Session {id:g.at_session, campaign:$slug})
@@ -340,7 +347,8 @@ WITH s, collect({
   id: t.id,
   name: CASE WHEN coalesce(g.as_name, '') <> '' THEN g.as_name
              ELSE coalesce(t.name, t.heading) END,
-  kind: CASE WHEN t:Section THEN 'scene' ELSE 'who' END
+  kind: CASE WHEN t:Section THEN 'scene' ELSE 'who' END,
+  plane: coalesce(t.plane, '')
 }) AS learned
 RETURN coalesce(s.number, 0) AS number, coalesce(s.title, '') AS title,
        coalesce(s.held_on, '') AS held_on, learned

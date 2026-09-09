@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { useParams } from 'next/navigation'
 
 import { Shell } from '@/components/product/Shell'
+import { SourceMark } from '@/components/product/SourceMark'
 import { tableAPI, type LogNight } from '@/lib/api'
 import { CHROME } from '@/lib/palette'
 
@@ -29,14 +30,15 @@ import { CHROME } from '@/lib/palette'
  * spread out with what it taught; everything before it is a card small enough
  * that the whole table's history still fits without scrolling past its point.
  *
- * NO `<SourceMark>` HERE. The brief for this room asked for one on each
- * learned row, but `player.log`'s `LOG` query never selects a `plane` -- only
- * `id`, `name`, `kind` -- and `LogNight['learned']` carries no such field
- * either. `cast/page.tsx` and `Tonight.tsx` both refuse to invent a mark the
- * payload does not carry ("no plane, no mark"); this room holds that same
- * line rather than fabricate one. The `read`/`met` label stays because it is
- * not a source claim -- it says what the party DID with a thing, not where it
- * CAME FROM.
+ * EVERY LEARNED ROW CARRIES `<SourceMark>`. This is the historical record --
+ * the one screen with no other surface behind it that names where a thing
+ * came from -- so its rows read `plane` off `player.log`'s `LOG` query
+ * (`coalesce(t.plane, '')`) exactly as `cast/page.tsx` reads it off its own
+ * members. `{one.plane && <SourceMark .../>}` is the guard, not a `!==`
+ * check: an empty plane still renders nothing, the same "no plane, no mark"
+ * rule `cast/page.tsx` and `Tonight.tsx` hold for THEIR rows. The `read`/`met`
+ * label stays alongside it because it is a different claim -- what the party
+ * DID with a thing, not where it CAME FROM.
  *
  * EVERY CARD KEEPS ITS ANCHOR. `Tonight`'s trail links to
  * `#session-{number}`; a night that is compact still needs the id a reader
@@ -97,6 +99,10 @@ export default function LogPage() {
                   <span className="label text-ink-faint">
                     {one.kind === 'scene' ? 'read' : 'met'}
                   </span>
+                  {/* NO PLANE, NO MARK -- see the docstring above. */}
+                  {one.plane && (
+                    <SourceMark source={one.plane === 'campaign' ? 'yours' : 'book'} />
+                  )}
                 </li>
               ))}
               {latest.learned.length === 0 && (
@@ -139,6 +145,10 @@ export default function LogPage() {
                           <span className="text-label text-ink-faint">
                             {one.kind === 'scene' ? 'read' : 'met'}
                           </span>
+                          {/* NO PLANE, NO MARK -- see the docstring above. */}
+                          {one.plane && (
+                            <SourceMark source={one.plane === 'campaign' ? 'yours' : 'book'} />
+                          )}
                         </Link>
                       </li>
                     ))}

@@ -911,7 +911,9 @@ export interface LogNight {
   number: number
   title: string
   held_on: string
-  learned: { id: string; name: string; kind: 'scene' | 'who' }[]
+  /** `plane` is '' for a node the graph never gave one -- see `cast/page.tsx`'s
+   *  and `Tonight.tsx`'s own "no plane, no mark" rule for `CastMember.plane`. */
+  learned: { id: string; name: string; kind: 'scene' | 'who'; plane: string }[]
 }
 
 /** One row of the Cast room. `portrait` is an asset id or '' — the backend
