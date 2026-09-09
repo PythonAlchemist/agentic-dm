@@ -92,6 +92,38 @@ def role_of(tx, *, slug: str, reader: str) -> str:
     return DM if row["owner"] and row["owner"] == reader else ""
 
 
+RUNS_A_TABLE = """
+RETURN EXISTS {
+  MATCH (c:Campaign) WHERE c.owner = $reader AND c.owner <> ''
+} OR EXISTS {
+  MATCH (:Player {reader:$reader})-[r:PLAYS_IN]->(:Campaign)
+  WHERE r.role = 'dm'
+} AS runs
+"""
+
+
+def runs_a_table(tx, *, reader: str) -> bool:
+    """Whether this reader runs SOME table: owns a campaign, or sits in a
+    `dm` chair at one.
+
+    THE QUESTION A CAMPAIGN-LESS SURFACE ASKS. `homebrew.dm_only` gates lab
+    routes whose `campaign` is legitimately optional -- book-only canon mode
+    -- so "are you the DM of this table" has no table to be asked about. The
+    honest substitute is "are you a DM at all on this deployment".
+
+    AN EMPTY READER RUNS NOTHING, in Python AND in the query. `''` is what
+    `auth.reader_of` returns when nobody was identified, and a campaign's
+    `owner` is coalesced to `''` by `ownership.owner_of` -- without both
+    guards an anonymous caller would "own" every unclaimed table. The
+    `c.owner <> ''` clause keeps the query safe even for a caller that
+    skips this function.
+    """
+    if not reader:
+        return False
+    row = tx.run(RUNS_A_TABLE, {"reader": reader}).single()
+    return bool(row and row["runs"])
+
+
 def seated(tx, *, slug: str) -> list[dict]:
     """Everyone with a chair, for the settings screen."""
     return [dict(r) for r in tx.run(SEATED, {"slug": slug})]

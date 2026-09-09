@@ -22,19 +22,17 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
+from backend import player
 from backend.agents.generator import KINDS, SHAPES
-from backend.campaign import homebrew, ontology, store
+from backend.api import auth
+from backend.campaign import homebrew, ontology, reader, store
 from backend.campaign.chain import move_plan, position_for, remove_plan, walk
 from backend.campaign.model import PART_OF
 from backend.core.config import settings
-from backend.api import auth
-from backend.campaign import reader
-from backend import player
 from backend.core.database import neo4j_session, read_only_session
 
 logger = logging.getLogger(__name__)
@@ -351,14 +349,29 @@ def dm_only(http: Request, campaign: str, why: str = WHY_DM_ONLY) -> None:
     surface is the only honest state until generation can be SEEDED from
     `player.visible_ids`, which now exists for exactly that.
 
-    A DM IS UNAFFECTED, and so is the open deployment, where nobody is
-    identified and there is one person at the machine.
+    NO CAMPAIGN IS NOT NO GATE. This used to return early on an empty
+    campaign, and `campaign` is OPTIONAL on the lab routes -- book-only canon
+    mode is a real DM mode -- so a player who simply omitted the field walked
+    past the check: the backend's own `!== false`. Failing closed outright
+    would break canon-only chat for every DM instead, so the rule is: an empty
+    campaign is allowed for a reader who RUNS some table (owns a campaign, or
+    sits in a `dm` chair at one -- `roles.runs_a_table`), and for the open
+    deployment, where nobody is identified and there is one person at the
+    machine. Everyone else is refused.
+
+    A DM IS UNAFFECTED, and so is the open deployment.
     """
     from backend import player
+    from backend.campaign import roles
 
-    if not campaign:
-        return
     reader = auth.reader_of(http)
+    if not campaign:
+        if not auth.gated():
+            return
+        with read_only_session() as session:
+            if not roles.runs_a_table(session, reader=reader):
+                raise HTTPException(status_code=403, detail=why)
+        return
     with read_only_session() as session:
         if player.audience(session, slug=campaign, reader=reader) != player.DM:
             raise HTTPException(status_code=403, detail=why)
@@ -441,7 +454,9 @@ def store_cluster(http: Request, request: ClusterRequest) -> dict:
 
 
 @router.delete("/store-cluster")
-def delete_cluster_route(http: Request, campaign: str, entity_id: str, cascade: bool = False) -> dict:
+def delete_cluster_route(
+    http: Request, campaign: str, entity_id: str, cascade: bool = False
+) -> dict:
     """Remove a cluster, refusing by default while its elements would orphan."""
     guard(http, campaign)
     try:

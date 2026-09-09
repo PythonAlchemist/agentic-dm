@@ -479,3 +479,55 @@ class TestARefusalSaysWhyItRefused:
                                   params={"campaign": SLUG}),
         ):
             assert "Strahd" not in got.text and "lost bride" not in got.text
+
+
+class _Req:
+    """The one thing `auth.reader_of` reads off a request."""
+
+    def __init__(self, reader: str):
+        self.scope = {"reader": reader}
+
+
+class TestOmittingTheCampaignIsNotAWayIn:
+    """`dm_only` used to return early on an empty campaign; `campaign` is
+    OPTIONAL on the lab routes, so a player who omitted the field got the
+    whole-book assistant on the DM's bill. Verified live before this fix."""
+
+    def test_a_player_omitting_the_campaign_is_still_refused(self, table):
+        got = _as(PLAYER_TOKEN).post("/api/lab/chat", json={
+            "message": "who is Strahd, what is his weakness?",
+            "session_id": f"{PREFIX}-no-campaign"})
+        assert got.status_code == 403
+        assert "Strahd" not in got.json()["detail"]
+
+    def test_generate_is_closed_the_same_way(self, table):
+        got = _as(PLAYER_TOKEN).post("/api/lab/generate", json={
+            "kind": "npc", "subject": "the dusk elf"})
+        assert got.status_code == 403
+
+    def test_the_dm_keeps_book_only_mode(self, table):
+        """`campaign: null` is what ChatPane sends for canon-only chat; the
+        gate must pass the DM without a table named. Called directly so the
+        test proves the GATE and never spends a model call."""
+        from backend.api.routes.homebrew import dm_only
+
+        dm_only(_Req("ana"), "")  # ana owns the table; must not raise
+
+    def test_a_seated_dm_who_owns_nothing_also_passes(self, table):
+        from backend.api.routes.homebrew import dm_only
+
+        with neo4j_session() as s:
+            s.execute_write(lambda tx: roles.seat(
+                tx, slug=SLUG, reader="cody", role=roles.DM))
+        dm_only(_Req("cody"), "")  # must not raise
+
+    def test_the_open_deployment_is_untouched(self, monkeypatch):
+        """No tokens, no accounts: one person at the machine, running their
+        own game. The same pinning idiom `test_auth.py`'s `open_` fixture
+        argues for."""
+        from backend.api.routes.homebrew import dm_only
+
+        monkeypatch.setattr(settings, "access_tokens", "")
+        monkeypatch.setattr(auth, "_ACCOUNTS_EXIST", False)
+        monkeypatch.setattr(auth, "_PRIMED", True)
+        dm_only(_Req(""), "")  # must not raise

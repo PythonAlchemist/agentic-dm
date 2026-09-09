@@ -129,3 +129,59 @@ class TestTakingTheChairAway:
         found = table.execute_read(lambda tx: roles.seated(tx, slug=SLUG))
         assert [(r["reader"], r["role"]) for r in found] == [
             ("ana", roles.DM), ("bob", roles.PLAYER)]
+
+
+class TestRunsATable:
+    """The question a campaign-less surface asks: is this reader a DM at all."""
+
+    PREFIX = "pytest-runsatable"
+    SLUG = f"{PREFIX}-camp"
+    UNOWNED = f"{PREFIX}-unowned"
+
+    @pytest.fixture
+    def graph(self):
+        with neo4j_session() as session:
+            def clean(s):
+                for slug in (self.SLUG, self.UNOWNED):
+                    s.run("MATCH (n) WHERE n.campaign = $c DETACH DELETE n",
+                          {"c": slug}).consume()
+                    s.run("MATCH (c:Campaign {slug:$c}) DETACH DELETE c",
+                          {"c": slug}).consume()
+
+            clean(session)
+            session.run(
+                # One owned table, and one whose owner is the EMPTY STRING --
+                # the shape `ownership.owner_of` coalesces to, and the one an
+                # anonymous reader must not be allowed to "own".
+                "CREATE (:Campaign {slug:$slug, campaign:$slug, owner:'ana'}) "
+                "CREATE (:Campaign {slug:$un, campaign:$un, owner:''})",
+                {"slug": self.SLUG, "un": self.UNOWNED}).consume()
+            session.execute_write(lambda tx: roles.seat(
+                tx, slug=self.SLUG, reader="ben", role=roles.PLAYER))
+            session.execute_write(lambda tx: roles.seat(
+                tx, slug=self.SLUG, reader="cody", role=roles.DM))
+            yield session
+            clean(session)
+
+    def test_an_owner_runs_a_table(self, graph):
+        assert roles.runs_a_table(graph, reader="ana") is True
+
+    def test_a_seated_dm_runs_a_table_without_owning_one(self, graph):
+        assert roles.runs_a_table(graph, reader="cody") is True
+
+    def test_a_seated_player_runs_nothing(self, graph):
+        assert roles.runs_a_table(graph, reader="ben") is False
+
+    def test_a_stranger_runs_nothing(self, graph):
+        assert roles.runs_a_table(graph, reader="nobody-here") is False
+
+    def test_an_empty_reader_runs_nothing(self, graph):
+        """`''` is what `reader_of` returns on the open deployment, and a
+        campaign's `owner` can BE `''` -- the two must never match."""
+        assert roles.runs_a_table(graph, reader="") is False
+
+    def test_the_query_itself_refuses_the_empty_reader(self, graph):
+        """Belt AND braces: even a caller that skips the Python guard must not
+        match the empty-owner campaign."""
+        row = graph.run(roles.RUNS_A_TABLE, {"reader": ""}).single()
+        assert bool(row["runs"]) is False
