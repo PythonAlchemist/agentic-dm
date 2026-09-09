@@ -750,5 +750,9 @@ class TestTheAtlasUsesTheAlias:
         got = _as(PLAYER_TOKEN).get(
             "/api/table/maps", params={"campaign": SLUG})
         rows = got.json()["maps"]
-        assert rows and rows[0]["place"] == "the ruined tower"
+        # SELECTED BY ID, NOT BY POSITION -- `ORDER BY m.name` sorts the
+        # answer, and a row picked by `rows[0]` only happens to be this map
+        # because nothing else in this test's table sorts ahead of it.
+        by_id = {r["id"]: r for r in rows}
+        assert by_id[f"{PREFIX}:map-1"]["place"] == "the ruined tower"
         assert "Van Richten" not in got.text

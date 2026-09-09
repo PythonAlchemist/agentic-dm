@@ -74,6 +74,31 @@ CREATE (holder)-[h:HOLDS {campaign:$slug, since_session:$at,
 RETURN holder.name AS holder, item.name AS item, h.since_session AS since
 """
 
+#: THE SAME CREATE, BUT THE ANSWER PRINTS UNDER THE NAME THE TABLE LEARNED IT
+#: BY -- the same coalesce PARTY_LEDGER makes on `g.as_name`. `POST
+#: /inventory/give` hands this row straight back as its response body, and
+#: `_may_move` admits a seated player moving the party's own item, so `OPEN`'s
+#: true names were the last channel PARTY_LEDGER's fix left open: the same
+#: leak closed on the read side, surviving on the write side. This is a
+#: second query for that path, not a replacement -- the DM's own call still
+#: wants `OPEN`'s true names, because an alias is something the DM chose to
+#: show the table, never something hidden from the DM.
+OPEN_PLAYER = """
+MATCH (c:Campaign {slug:$slug})
+MATCH (holder:Entity {id:$holder}), (item:Entity {id:$item})
+CREATE (holder)-[h:HOLDS {campaign:$slug, since_session:$at,
+                          note:$note}]->(item)
+WITH c, holder, item, h
+OPTIONAL MATCH (c)-[gh:REVEALED]->(holder)
+OPTIONAL MATCH (c)-[gi:REVEALED]->(item)
+WITH h,
+     CASE WHEN coalesce(gh.as_name, '') <> '' THEN gh.as_name
+          ELSE holder.name END AS holder_name,
+     CASE WHEN coalesce(gi.as_name, '') <> '' THEN gi.as_name
+          ELSE item.name END AS item_name
+RETURN holder_name AS holder, item_name AS item, h.since_session AS since
+"""
+
 #: What a holder is carrying now. `until_session IS NULL` IS the word "now",
 #: and putting it in the pattern rather than in a caller's filter is what makes
 #: a stale holding impossible to read as a current one.
@@ -153,19 +178,26 @@ def ensure_party(tx, *, slug: str) -> dict:
 
 
 def give(tx, *, slug: str, item: str, holder: str, at_session: str = "",
-         note: str = "") -> dict:
+         note: str = "", for_player: bool = False) -> dict:
     """Hand an item to somebody, closing whoever had it.
 
     `at_session` IS WHEN, AND IT MAY BE EMPTY. A DM recording history from
     memory does not always know which session; an empty stamp records the fact
     without inventing a date, and "who had it in session three" simply does not
     return it rather than returning it wrongly.
+
+    `for_player` PICKS THE RETURN, NOT THE WRITE. The CREATE is identical
+    either way; only whether the response prints `OPEN`'s true names or
+    `OPEN_PLAYER`'s aliased ones depends on who is asking. A seated player
+    moving the table's own item must not be handed a true name back in the
+    response body that the read side already withholds from them.
     """
     if holder == party_id(slug):
         ensure_party(tx, slug=slug)
     closed = tx.run(CLOSE, {"slug": slug, "item": item,
                             "at": at_session or None}).single()["n"]
-    row = tx.run(OPEN, {"slug": slug, "item": item, "holder": holder,
+    query = OPEN_PLAYER if for_player else OPEN
+    row = tx.run(query, {"slug": slug, "item": item, "holder": holder,
                         "at": at_session or None, "note": note}).single()
     if row is None:
         raise ValueError(f"no holder {holder!r} or item {item!r}")

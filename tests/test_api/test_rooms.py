@@ -35,7 +35,7 @@ SLUG = "test-rooms-table"
 #: away from a DETACH DELETE.
 MINTED_ENTITY_IDS = [
     "e-met", "e-unmet", "e-alias", "e-inv", "e-route", "e-face",
-    "e-canon-plane", "e-yours-plane",
+    "e-canon-plane", "e-yours-plane", "e-alias-amulet",
     "wheel-lock key", "the DM's notebook", "saltmarrow", "kira", "brannock",
     "pytest-cos:strahd-von-zarovich",
     f"hb:{SLUG}:the-party",
@@ -507,6 +507,62 @@ def test_a_player_may_not_give_a_party_item_to_a_canon_entity(table, monkeypatch
             tx, slug=SLUG, holder=inventory.party_id(SLUG)))
     assert [row["item_id"] for row in held] == ["wheel-lock key"], (
         "the refusal must leave the party's holding open, not half-moved")
+
+
+@pytest.mark.neo4j
+def test_a_players_give_response_does_not_leak_the_true_name(table, monkeypatch):
+    """The sixth channel: `OPEN` handed the item's true name straight into the
+    200 body of `/inventory/give`, the same leak `PARTY_LEDGER` closed on the
+    read side, surviving on the write side. A seated player moving a party
+    item revealed under an alias must never see the true name come back in
+    the response that confirms the move -- absence of the true name, not
+    merely presence of the alias, since a payload carrying both would pass
+    a weaker check.
+    """
+    from backend.campaign import inventory
+
+    with neo4j_session() as s:
+        _a_table_with_two_players(s)
+        s.run("MERGE (:Entity:ITEM {id:'e-alias-amulet', plane:'canon', "
+              "name:'the Amulet of Ravenkind'})")
+        s.execute_write(lambda tx: reader.reveal(
+            tx, slug=SLUG, target="e-alias-amulet", as_name="a strange amulet"))
+        s.execute_write(lambda tx: inventory.ensure_party(tx, slug=SLUG))
+        s.execute_write(lambda tx: inventory.give(
+            tx, slug=SLUG, item="e-alias-amulet", holder=inventory.party_id(SLUG)))
+
+    got = _kira_gives(monkeypatch, "e-alias-amulet", "kira")
+    assert got.status_code == 200
+    body = got.json()
+    assert "Ravenkind" not in str(body), "the true name must be absent, not merely outnumbered"
+    assert body["item"] == "a strange amulet"
+
+
+@pytest.mark.neo4j
+def test_a_dms_give_response_keeps_the_true_name(table, monkeypatch):
+    """An alias is something the DM chose to show the table, never something
+    hidden from the DM -- so the DM's own call through this same route must
+    keep seeing `OPEN`'s true name, unlike the player's call just above."""
+    from backend.api import auth
+
+    with neo4j_session() as s:
+        s.run("MATCH (c:Campaign {slug:$slug}) SET c.owner = 'the-dm'", {"slug": SLUG})
+        s.run("MERGE (:Entity:ITEM {id:'e-alias-amulet', plane:'canon', "
+              "name:'the Amulet of Ravenkind'})")
+        s.run("MERGE (:Entity:NPC {id:'saltmarrow', plane:'canon', "
+              "name:'Captain Saltmarrow'})")
+        s.execute_write(lambda tx: reader.reveal(
+            tx, slug=SLUG, target="e-alias-amulet", as_name="a strange amulet"))
+
+    monkeypatch.setattr(auth, "identify", lambda token: "the-dm" if token == "d" else "")
+    monkeypatch.setattr(auth, "readers", lambda: {"x": "owner"})
+    got = TestClient(app).post(
+        "/api/table/inventory/give",
+        headers={"Authorization": "Bearer d"},
+        json={"campaign": SLUG, "item": "e-alias-amulet", "holder": "saltmarrow"},
+    )
+    assert got.status_code == 200
+    assert got.json()["item"] == "the Amulet of Ravenkind"
 
 
 @pytest.mark.neo4j

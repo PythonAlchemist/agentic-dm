@@ -230,19 +230,27 @@ class TestTheAliasHoldsAtTheFarEnd:
         graph.run(
             "MATCH (c:Campaign {slug:$slug}), (s:Entity {id:$strahd}) "
             "CREATE (far:Entity:NPC {id:$far, plane:'canon', name:'Rahadin'}) "
-            "CREATE (far)-[:SERVES {status:'accepted'}]->(s)",
+            "CREATE (far)-[:SERVES {status:'accepted'}]->(s) "
+            "CREATE (s)-[:COMMANDS {status:'accepted'}]->(far)",
             {"slug": SLUG, "strahd": STRAHD, "far": self.FAR}).consume()
         _reveal(graph, STRAHD)
         _reveal(graph, self.FAR, as_name="The Dusk Elf")
 
     def test_a_neighbours_connections_use_the_alias(self, graph):
-        """Channel 3: Strahd's own dossier named Rahadin in rendered text."""
+        """Channel 3: Strahd's own dossier named Rahadin in rendered text.
+
+        BOTH DIRECTIONS ARE EXERCISED: `far` SERVES Strahd (an incoming edge
+        from Strahd's side) and Strahd COMMANDS `far` (outgoing), so both of
+        ENTITY_PLAYER's connection branches -- `dir: 'in'` and `dir: 'out'`
+        -- run against a real alias rather than just one of them.
+        """
         self._dusk_elf(graph)
         card = _card(graph, "ana")
         others = {c["other"] for c in card["connections"]}
         assert "The Dusk Elf" in others
         assert "Rahadin" not in str(card), (
             "the true name is in a name field of the neighbour's card")
+        assert {"in", "out"} == {c["dir"] for c in card["connections"]}
 
     def test_a_sections_mentions_use_the_alias(self, graph):
         """Channel 4, the mention half: `name` is a name field and takes the
@@ -263,8 +271,17 @@ class TestTheAliasHoldsAtTheFarEnd:
         named = [m for m in row["mentions"] if m["entity_id"] == self.FAR]
         assert named and named[0]["name"] == "The Dusk Elf"
         assert named[0]["surface"] == "The Dusk Elf"
+        assert "Rahadin" not in str(row), (
+            "field equality on one mention proves nothing about the rest of the payload")
 
     def test_a_sections_connections_use_the_alias_at_both_ends(self, graph):
+        """Asserting absence alone passes on an empty `connections` list --
+        proving nothing, despite the name. The fixture now wires an edge in
+        each direction between Strahd and the aliased Rahadin (`far` SERVES
+        Strahd, Strahd COMMANDS `far`), so the alias must show up as the
+        `from` of one connection row and the `to` of another -- the positive
+        shape that makes "both ends" true rather than assumed.
+        """
         self._dusk_elf(graph)
         for eid in (STRAHD, self.FAR):
             graph.run(
@@ -276,4 +293,7 @@ class TestTheAliasHoldsAtTheFarEnd:
         row = graph.execute_read(lambda tx: visibility.section_for(
             tx, slug=SLUG, reader="ana", section_id=KNOWN,
             dm_query="RETURN 1", dm_params={}))
+        assert row["connections"], "an empty list would pass the absence check for free"
         assert "Rahadin" not in str(row["connections"])
+        assert "The Dusk Elf" in {c["from"] for c in row["connections"]}
+        assert "The Dusk Elf" in {c["to"] for c in row["connections"]}

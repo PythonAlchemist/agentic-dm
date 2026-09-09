@@ -1059,13 +1059,27 @@ def _may_move(http: Request, campaign: str, item: str, holder: str) -> None:
 
 @router.post("/inventory/give")
 def give_item(http: Request, request: GiveRequest) -> dict:
+    """Hand an item over, closing whoever had it.
+
+    THE RESPONSE ITSELF IS A CHANNEL. `_may_move` admits a seated player
+    moving the party's own item, and this route hands its `inventory.give`
+    row straight back as the 200 body -- so a true name printed there would
+    be the same leak `PARTY_LEDGER` closed on the read side, reopened on the
+    write side. `as_dm` picks `OPEN` or `OPEN_PLAYER` the same way
+    `read_inventory` picks `ledger` or `party_ledger`; the DM's own call is
+    untouched, because an alias is something the DM chose to show the table,
+    never something hidden from the DM.
+    """
     _may_move(http, request.campaign, request.item, request.holder)
+    with read_only_session() as session:
+        as_dm = player.audience(
+            session, slug=request.campaign, reader=_reader(http)) == player.DM
     try:
         with neo4j_session() as session:
             return session.execute_write(lambda tx: inventory.give(
                 tx, slug=request.campaign, item=request.item,
                 holder=request.holder, at_session=request.at_session,
-                note=request.note))
+                note=request.note, for_player=not as_dm))
     except ValueError as bad:
         raise HTTPException(status_code=404, detail=str(bad)) from bad
 
