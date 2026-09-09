@@ -531,3 +531,42 @@ class TestOmittingTheCampaignIsNotAWayIn:
         monkeypatch.setattr(auth, "_ACCOUNTS_EXIST", False)
         monkeypatch.setattr(auth, "_PRIMED", True)
         dm_only(_Req(""), "")  # must not raise
+
+
+class TestTheDmsInstrumentsAreClosedToPlayers:
+    def test_find_elements_is_refused(self, table):
+        got = _as(PLAYER_TOKEN).post("/api/lab/find-elements", json={
+            "body": "The dusk elf who serves the count",
+            "subject": "the dusk elf", "campaign": SLUG})
+        assert got.status_code == 403
+
+    def test_find_elements_without_a_campaign_is_refused_too(self, table):
+        got = _as(PLAYER_TOKEN).post("/api/lab/find-elements", json={
+            "body": "The dusk elf who serves the count",
+            "subject": "the dusk elf"})
+        assert got.status_code == 403
+
+    def test_a_player_cannot_reset_a_lab_session(self, table):
+        """`memory.forget` for a guessed session id would erase the DM's
+        persistent lab memory -- the one write hole the audit found."""
+        got = _as(PLAYER_TOKEN).post(
+            "/api/lab/reset", params={"session_id": "the-dms-session"})
+        assert got.status_code == 403
+
+    def test_the_dm_can_still_reset(self, table):
+        got = _as(DM_TOKEN).post(
+            "/api/lab/reset", params={"session_id": f"{PREFIX}-mine"})
+        assert got.status_code == 200
+
+    def test_the_reveal_audit_answers_the_dm_only(self, table):
+        """`/revealed` returns the TRUE name beside every alias; it is the
+        DM's audit of their own game. Players have /log and /cast."""
+        _as(DM_TOKEN).post("/api/table/reveal", json={
+            "campaign": SLUG, "target": STRAHD, "as_name": "the coachman"})
+        got = _as(PLAYER_TOKEN).get(
+            "/api/table/revealed", params={"campaign": SLUG})
+        assert got.status_code == 403
+        assert "Strahd" not in got.text
+        assert _as(DM_TOKEN).get(
+            "/api/table/revealed",
+            params={"campaign": SLUG}).status_code == 200

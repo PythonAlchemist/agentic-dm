@@ -361,6 +361,7 @@ async def find_elements(http: Request, request: FindElementsRequest) -> dict:
     NOTHING IS WRITTEN. What comes back populates the review the card already
     has, where each element is ticked or unticked before any of it is stored.
     """
+    dm_only(http, request.campaign or "", _ASSISTANT_IS_THE_DMS)
     model = request.model or settings.openai_model
     depth = request.depth.to_domain()
     if not request.body.strip():
@@ -399,8 +400,16 @@ async def find_elements(http: Request, request: FindElementsRequest) -> dict:
 
 
 @router.post("/reset")
-def reset(session_id: str = "lab") -> dict:
-    """Drop a session's history. The knobs are per-request, so nothing else."""
+def reset(http: Request, session_id: str = "lab") -> dict:
+    """Drop a session's history. The knobs are per-request, so nothing else.
+
+    THE DM'S TO PRESS. This was the audit's one true write hole: no gate, so
+    any token could `memory.forget` any guessed session id -- the subgraph
+    that survives deploys, erased by a stranger. There is no campaign on a
+    lab session, so the gate is `dm_only`'s campaign-less rule: a reader who
+    runs some table, or the open deployment.
+    """
+    dm_only(http, "", "resetting a lab session is your DM's to do")
     _SESSIONS.pop(session_id, None)
     # AND THE STORED COPY. Dropping only the live agent would leave a reset
     # session restoring its old subgraph on the next question -- a Reset button

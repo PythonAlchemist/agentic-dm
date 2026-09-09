@@ -161,14 +161,21 @@ class RevealRequest2(BaseModel):
 
 
 @router.get("/revealed")
-def read_revealed(campaign: str) -> dict:
+def read_revealed(http: Request, campaign: str) -> dict:
     """Everything this table has been shown.
 
     THE DM'S AUDIT OF THEIR OWN GAME, and the reason grants are positive: a
     list of what the players know is readable in one screen, while a list of
     what they do NOT know is the whole graph minus a set nobody can hold in
     their head.
+
+    DM ONLY, because the audit's whole job is showing the TRUE name beside
+    the alias -- `coalesce(t.name, t.heading)` next to `as_name`. A player's
+    view of the same facts is /log and /cast, which honour the alias.
     """
+    dm_only(http, campaign,
+            "the reveal audit is your DM's. What your table has been shown "
+            "is on the log and on the entity and scene pages.")
     with read_only_session() as session:
         return {"revealed": player.revealed(session, slug=campaign)}
 
