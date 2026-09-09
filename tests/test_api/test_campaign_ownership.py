@@ -292,7 +292,15 @@ CONTENT_SAFE_WITHOUT_A_CALLER_CHECK: dict[str, str] = {
         "PlayerRetriever only ever returns REVEALED rows, so the DM asking "
         "this gets exactly what a player would -- the docstring says so on "
         "purpose: 'the DM gets the same narrow answer here'. There is no "
-        "DM-shaped branch here for a caller check to gate."),
+        "DM-shaped branch here for a caller check to gate. THAT ARGUMENT IS "
+        "ABOUT ONE AXIS ONLY. It says a DM learns nothing here a player "
+        "would not; it does NOT say a reader of ANOTHER table learns "
+        "nothing, and they do -- this route hands any valid token the "
+        "revealed passages of any slug. That is the membership axis, which "
+        "is filed rather than fixed and reaches far past this route (see "
+        "docs/player-app-backlog.md). `/table/log` was its sibling and was "
+        "closed here only because its own exemption claimed a membership "
+        "safety it could not deliver. This entry claims no such thing."),
 }
 
 
@@ -354,10 +362,22 @@ class TestEveryRouteThatCanAskActuallyDoes:
             "that through the routes that call it")
 
     def test_the_caller_check_exemptions_still_exist(self):
+        # THE EMPTY CASE FIRST, because `set() <= names` is True and this
+        # assertion would pass on an emptied dict while proving nothing. A
+        # test that cannot fail reads as coverage, which is worse than no
+        # test -- the same shape this branch already had to fix once, on a
+        # connections assertion that passed on an empty list.
+        assert CONTENT_SAFE_WITHOUT_A_CALLER_CHECK, (
+            "the exemption list is empty -- either every route now checks "
+            "its caller, in which case delete this list and its tests, or "
+            "somebody emptied it to make the sweep pass")
         names = {node.name for node, _ in _handlers(ALL_ROUTE_FILES)}
         assert set(CONTENT_SAFE_WITHOUT_A_CALLER_CHECK) <= names
 
     def test_every_caller_check_exemption_states_its_reason(self):
+        assert CONTENT_SAFE_WITHOUT_A_CALLER_CHECK, (
+            "nothing to check -- see the sibling test on why an empty list "
+            "must fail loudly rather than pass quietly")
         for name, reason in CONTENT_SAFE_WITHOUT_A_CALLER_CHECK.items():
             assert len(reason.split()) >= 8, (
                 f"{name}: an allow-list entry without an argued reason "
