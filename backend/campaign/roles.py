@@ -93,12 +93,12 @@ def role_of(tx, *, slug: str, reader: str) -> str:
 
 
 RUNS_A_TABLE = """
-RETURN EXISTS {
-  MATCH (c:Campaign) WHERE c.owner = $reader AND c.owner <> ''
+RETURN $reader <> '' AND (EXISTS {
+  MATCH (c:Campaign) WHERE c.owner = $reader
 } OR EXISTS {
   MATCH (:Player {reader:$reader})-[r:PLAYS_IN]->(:Campaign)
   WHERE r.role = 'dm'
-} AS runs
+}) AS runs
 """
 
 
@@ -111,12 +111,16 @@ def runs_a_table(tx, *, reader: str) -> bool:
     -- so "are you the DM of this table" has no table to be asked about. The
     honest substitute is "are you a DM at all on this deployment".
 
-    AN EMPTY READER RUNS NOTHING, in Python AND in the query. `''` is what
-    `auth.reader_of` returns when nobody was identified, and a campaign's
-    `owner` is coalesced to `''` by `ownership.owner_of` -- without both
-    guards an anonymous caller would "own" every unclaimed table. The
-    `c.owner <> ''` clause keeps the query safe even for a caller that
-    skips this function.
+    AN EMPTY READER RUNS NOTHING, in Python AND in the query, on BOTH
+    branches. `''` is what `auth.reader_of` returns when nobody was
+    identified, and a campaign's `owner` is coalesced to `''` by
+    `ownership.owner_of` -- without the guard an anonymous caller would "own"
+    every unclaimed table. An empty reader could equally match the seat
+    branch, if a `:Player {reader:''}` node ever existed (seating requires a
+    non-empty reader today, but the query does not get to assume that stays
+    true forever). The leading `$reader <> ''` gates the whole OR, not just
+    the owner half, so the query stays safe even for a caller that skips
+    this function.
     """
     if not reader:
         return False

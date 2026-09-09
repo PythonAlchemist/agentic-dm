@@ -182,6 +182,13 @@ class TestRunsATable:
 
     def test_the_query_itself_refuses_the_empty_reader(self, graph):
         """Belt AND braces: even a caller that skips the Python guard must not
-        match the empty-owner campaign."""
+        match the empty-owner campaign, NOR an empty-reader seat -- a
+        `:Player {reader:''}` node is not something `seat()` can create today,
+        but the query must not rely on that staying true."""
+        graph.run(
+            "MATCH (c:Campaign {slug:$slug}) "
+            "MERGE (p:Player {reader:'', campaign:$slug}) "
+            "MERGE (p)-[r:PLAYS_IN]->(c) SET r.role = 'dm'",
+            {"slug": self.SLUG}).consume()
         row = graph.run(roles.RUNS_A_TABLE, {"reader": ""}).single()
         assert bool(row["runs"]) is False

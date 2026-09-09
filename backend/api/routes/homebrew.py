@@ -334,6 +334,21 @@ WHY_DM_ONLY = (
     "and on the entity and scene pages."
 )
 
+#: What an identified reader who runs NO table is told when they hit a
+#: campaign-less Lab surface on a gated deployment.
+#:
+#: A DIFFERENT DOOR, NOT THE SAME ONE. `WHY_DM_ONLY` is aimed at a player who
+#: HAS a table and is being pointed at what their table has already been
+#: shown -- true for a seated player, false and useless for someone who is
+#: seated nowhere. Telling them to "check the log" when there is no table and
+#: no log would be a message that explains the wrong refusal, the exact
+#: failure `WHY_DM_ONLY` itself exists to avoid.
+WHY_NO_TABLE = (
+    "the assistant answers a DM, and a table is what makes someone a DM. "
+    "Create a campaign, or ask the DM running one to seat you as its DM, "
+    "and book-only chat opens up."
+)
+
 
 def dm_only(http: Request, campaign: str, why: str = WHY_DM_ONLY) -> None:
     """Refuse a surface that has not been taught to keep a secret.
@@ -359,21 +374,29 @@ def dm_only(http: Request, campaign: str, why: str = WHY_DM_ONLY) -> None:
     deployment, where nobody is identified and there is one person at the
     machine. Everyone else is refused.
 
+    A BRAND-NEW DM IS REFUSED HERE ON PURPOSE, and that is a real cost, not a
+    free one: ownership is claimed on first WRITE (`ownership.claim`), so
+    someone who opens book-only Lab before creating anything runs no table
+    yet and gets `WHY_NO_TABLE`, not the assistant. The alternative -- letting
+    any identified reader through because most identified readers are DMs --
+    is exactly the shape of the hole this function was just closed for: a
+    convenience early-return that trusts a caller instead of checking them.
+    The fix for a locked-out new DM is a table to run, not a wider gate.
+
     A DM IS UNAFFECTED, and so is the open deployment.
     """
-    from backend import player
     from backend.campaign import roles
 
-    reader = auth.reader_of(http)
+    who = auth.reader_of(http)
     if not campaign:
         if not auth.gated():
             return
         with read_only_session() as session:
-            if not roles.runs_a_table(session, reader=reader):
-                raise HTTPException(status_code=403, detail=why)
+            if not roles.runs_a_table(session, reader=who):
+                raise HTTPException(status_code=403, detail=WHY_NO_TABLE)
         return
     with read_only_session() as session:
-        if player.audience(session, slug=campaign, reader=reader) != player.DM:
+        if player.audience(session, slug=campaign, reader=who) != player.DM:
             raise HTTPException(status_code=403, detail=why)
 
 
