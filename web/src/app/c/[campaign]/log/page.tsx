@@ -6,6 +6,7 @@ import { useParams } from 'next/navigation'
 
 import { Shell } from '@/components/product/Shell'
 import { tableAPI, type LogNight } from '@/lib/api'
+import { CHROME } from '@/lib/palette'
 
 /**
  * The adventure so far, by the night it happened.
@@ -21,6 +22,25 @@ import { tableAPI, type LogNight } from '@/lib/api'
  *
  * NOTHING GENERATED. A model could write a nicer recap and it would be a recap
  * nobody could check, on the screen whose whole job is being the record.
+ *
+ * A SCRAPBOOK, NOT A LEDGER. Every night at the same weight read as thirty
+ * identical entries the moment a campaign had thirty of them -- the opposite
+ * of what a player opens this room to find. Only the most recent night is
+ * spread out with what it taught; everything before it is a card small enough
+ * that the whole table's history still fits without scrolling past its point.
+ *
+ * NO `<SourceMark>` HERE. The brief for this room asked for one on each
+ * learned row, but `player.log`'s `LOG` query never selects a `plane` -- only
+ * `id`, `name`, `kind` -- and `LogNight['learned']` carries no such field
+ * either. `cast/page.tsx` and `Tonight.tsx` both refuse to invent a mark the
+ * payload does not carry ("no plane, no mark"); this room holds that same
+ * line rather than fabricate one. The `read`/`met` label stays because it is
+ * not a source claim -- it says what the party DID with a thing, not where it
+ * CAME FROM.
+ *
+ * EVERY CARD KEEPS ITS ANCHOR. `Tonight`'s trail links to
+ * `#session-{number}`; a night that is compact still needs the id a reader
+ * was sent to, or the link that promised to land there goes nowhere.
  */
 export default function LogPage() {
   const params = useParams<{ campaign: string }>()
@@ -39,6 +59,10 @@ export default function LogPage() {
       .catch(() => setReady(true))
   }, [campaign])
 
+  // `nights[0]` IS THE LAST NIGHT PLAYED -- `player.log`'s `LOG` query orders
+  // `DESC`, the same ruling `Tonight.tsx` leans on for its own `last`.
+  const [latest, ...earlier] = nights
+
   return (
     <Shell campaign={campaign} section="log">
       <div className="mx-auto max-w-3xl px-6 py-12">
@@ -47,57 +71,83 @@ export default function LogPage() {
           What your table has been told, and the night you were told it.
         </p>
 
-        <ol className="mt-8 flex flex-col gap-8">
-          {nights.map((night) => (
-            // NAMED SO IT CAN BE LINKED TO. `Tonight`'s trail sends a reader
-            // to one night rather than to the top of the whole Journal, and a
-            // row that lands nowhere near what it named is the same broken
-            // promise as a row that goes nowhere at all.
-            <li key={night.number} id={`session-${night.number}`}>
-              <div className="flex items-baseline gap-3">
-                <h2 className="text-ui font-medium text-ink">
-                  {night.number === 0
-                    ? 'Before the first session'
-                    : `Session ${night.number}`}
-                </h2>
-                {night.title && (
-                  <span className="text-ui text-ink-dim">{night.title}</span>
-                )}
-                {night.held_on && (
-                  <span className="ml-auto text-label tabular-nums text-ink-faint">
-                    {night.held_on.slice(0, 10)}
-                  </span>
-                )}
-              </div>
+        {latest && (
+          <div className="mt-8" id={`session-${latest.number}`}>
+            <NightHeading night={latest} />
 
-              <ul className="mt-3 flex flex-col border-l border-line pl-4">
-                {night.learned.map((one) => (
-                  <li key={one.id} className="flex h-11 items-center gap-2">
-                    <Link
-                      href={
-                        one.kind === 'scene'
-                          ? `/c/${campaign}/s/${encodeURIComponent(one.id)}`
-                          : `/c/${campaign}/e/${encodeURIComponent(one.id)}`
-                      }
-                      className="text-ui text-ink-dim hover:underline"
-                    >
-                      {one.name}
-                    </Link>
-                    {/* READ AND MET ARE NOT SOURCES. This mapped the book hue
-                        onto "you read a scene" and the table hue onto "you met
-                        somebody", so an NPC the DM invented and the party met
-                        was marked as something said at the table. The hue names
-                        where a thing CAME FROM; what the party did with it is
-                        chrome. */}
-                    <span className="label text-ink-faint">
-                      {one.kind === 'scene' ? 'read' : 'met'}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </li>
-          ))}
-        </ol>
+            <ul className="mt-3 flex flex-col border-l border-line pl-4">
+              {latest.learned.map((one) => (
+                <li key={one.id} className="flex h-11 items-center gap-2">
+                  <Link
+                    href={
+                      one.kind === 'scene'
+                        ? `/c/${campaign}/s/${encodeURIComponent(one.id)}`
+                        : `/c/${campaign}/e/${encodeURIComponent(one.id)}`
+                    }
+                    className="text-ui text-ink-dim hover:underline"
+                  >
+                    {one.name}
+                  </Link>
+                  {/* READ AND MET ARE NOT SOURCES. This mapped the book hue
+                      onto "you read a scene" and the table hue onto "you met
+                      somebody", so an NPC the DM invented and the party met
+                      was marked as something said at the table. The hue names
+                      where a thing CAME FROM; what the party did with it is
+                      chrome. */}
+                  <span className="label text-ink-faint">
+                    {one.kind === 'scene' ? 'read' : 'met'}
+                  </span>
+                </li>
+              ))}
+              {latest.learned.length === 0 && (
+                <li className="py-2 text-ui text-ink-faint">
+                  Nothing was shown to the table this session.
+                </li>
+              )}
+            </ul>
+          </div>
+        )}
+
+        {/* EARLIER NIGHTS, AS CARDS -- the scrapbook the redesign asked for.
+            Each keeps the anchor `Tonight`'s trail links to, but trades the
+            expanded per-row list for a wrapped row of small links, so a
+            thirty-session campaign is thirty small cards rather than thirty
+            copies of the block above. */}
+        {earlier.length > 0 && (
+          <ol className="mt-8 flex flex-col gap-3">
+            {earlier.map((night) => (
+              <li
+                key={night.number}
+                id={`session-${night.number}`}
+                className="rounded-md border border-line p-3"
+              >
+                <NightHeading night={night} compact />
+
+                {night.learned.length > 0 && (
+                  <ul className="mt-2 flex flex-wrap gap-x-1 gap-y-1">
+                    {night.learned.map((one) => (
+                      <li key={one.id}>
+                        <Link
+                          href={
+                            one.kind === 'scene'
+                              ? `/c/${campaign}/s/${encodeURIComponent(one.id)}`
+                              : `/c/${campaign}/e/${encodeURIComponent(one.id)}`
+                          }
+                          className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-meta text-ink-dim ${CHROME.row}`}
+                        >
+                          {one.name}
+                          <span className="text-label text-ink-faint">
+                            {one.kind === 'scene' ? 'read' : 'met'}
+                          </span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ol>
+        )}
 
         {ready && nights.length === 0 && (
           <p className="mt-8 text-ui text-ink-faint">
@@ -115,5 +165,23 @@ export default function LogPage() {
         </p>
       </div>
     </Shell>
+  )
+}
+
+/** The title/date row, shared by the expanded night and its compact cards --
+ *  one place naming a night, so the two shapes never say it differently. */
+function NightHeading({ night, compact }: { night: LogNight; compact?: boolean }) {
+  return (
+    <div className="flex items-baseline gap-3">
+      <h2 className={compact ? 'text-ui text-ink' : 'text-ui font-medium text-ink'}>
+        {night.number === 0 ? 'Before the first session' : `Session ${night.number}`}
+      </h2>
+      {night.title && <span className="text-ui text-ink-dim">{night.title}</span>}
+      {night.held_on && (
+        <span className="ml-auto text-label tabular-nums text-ink-faint">
+          {night.held_on.slice(0, 10)}
+        </span>
+      )}
+    </div>
   )
 }

@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useEffect, useState, type ReactNode } from 'react'
 
+import { AskOverlay } from '@/components/product/AskOverlay'
 import { Door } from '@/components/Door'
 import { auth, tableAPI } from '@/lib/api'
 import { CHROME } from '@/lib/palette'
@@ -45,6 +46,10 @@ import { CHROME } from '@/lib/palette'
  * leading to a room that fails for most of the table is the same mistake as
  * the locked doors this fork exists to remove -- it just fails later.
  * Character lands when `ddb-mcp` can read a full sheet.
+ *
+ * ONE ASK BOX, MOUNTED ONCE, HERE -- spec §5's "reference is a gesture, not a
+ * place." It used to live on a single page; every screen this frame wraps now
+ * carries it for free, for a DM as much as for a player.
  */
 export function Shell({
   campaign,
@@ -184,6 +189,13 @@ export function Shell({
       </header>
 
       <main className="min-h-0 flex-1 overflow-y-auto">{children}</main>
+
+      {/* THE GESTURE, NOT A PLACE. Mounted once, here, so `⌘K`/`Ctrl+K` opens
+          the retrieval-only ask box over whichever room is on screen instead
+          of only the one page that used to hold it. BOTH CHAIRS GET IT: a DM
+          mid-session forgets a name as often as a player does, and the box
+          answers from what the table has been shown either way. */}
+      {campaign && <AskOverlay campaign={campaign} />}
     </div>
   )
 }
