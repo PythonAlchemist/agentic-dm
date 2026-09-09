@@ -200,15 +200,27 @@ def list_cast(http: Request, campaign: str) -> dict:
 
 
 @router.get("/log")
-def read_log(campaign: str) -> dict:
+def read_log(http: Request, campaign: str) -> dict:
     """The adventure so far, newest night first.
 
-    OPEN TO EVERYONE AT THE TABLE, and safe by construction: it reports grants,
-    and a grant IS the permission. There is nothing in here a reader could see
-    that they were not already allowed to see, so this is the one campaign
-    read that needs no gate of its own.
+    OPEN TO EVERYONE AT THE TABLE, and every row is safe by construction: it
+    reports grants, and a grant IS the permission -- there is nothing in here
+    a SEATED reader could see that they were not already allowed to see.
+
+    BUT THIS USED TO TAKE NO `Request`, which answered a different question
+    than the one above: whether a STRANGER to the table -- any valid token,
+    any campaign slug -- could read it too. It could; slugs are enumerable
+    the same way `read_settings` makes them. `roles.tables_for` is the
+    membership check `/campaigns` already asks of every table at once, asked
+    here of the one table this route names.
     """
+    reader = _reader(http)
     with read_only_session() as session:
+        if reader and campaign not in roles.tables_for(session, reader=reader):
+            raise HTTPException(
+                status_code=403,
+                detail=f"{campaign!r} is not a table you sit at",
+            )
         return {"log": player.log(session, slug=campaign)}
 
 

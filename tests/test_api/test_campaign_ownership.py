@@ -8,6 +8,7 @@ only built to do authentication for.
 """
 
 import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -26,10 +27,11 @@ ROUTES: tuple[Path, ...] = (
 )
 
 #: Empty since the fix round that gated the two former members: `plan-cluster`
-#: now calls `may_touch` (ownership without the claim) and `draft-expansion`
-#: calls `guard` -- both spend or disclose, so "read-only" stopped meaning
-#: "free for everyone". Kept as a constant so the sweep's shape survives the
-#: next route that genuinely belongs here, and every addition is argued.
+#: and `draft-expansion` both now call `may_touch` -- ownership without the
+#: claim, because both spend or disclose without storing anything, and
+#: neither may hand its caller the table for asking. Kept as a constant so
+#: the sweep's shape survives the next route that genuinely belongs here,
+#: and every addition is argued.
 READ_ONLY_POSTS: frozenset[str] = frozenset()
 
 #: Either function refuses a write to a table this reader has no business
@@ -216,10 +218,6 @@ UNGATED_BY_DESIGN: dict[str, str] = {
         "model list, prices, loaded-book titles and chapter counts, seed "
         "example subjects. Mild deployment metadata; no campaign material "
         "and no answer that differs by reader."),
-    "read_log": (
-        "safe by construction: it reports grants, and a grant IS the "
-        "permission -- there is nothing in it a reader was not already "
-        "allowed to see. The as_name coalesce is in the LOG query itself."),
     "list_books": (
         "book slugs, titles and chapter counts -- the shelf, not the "
         "prose. The picker needs it before a campaign exists."),
@@ -265,6 +263,102 @@ class TestEveryRouteKnowsItsCaller:
 
     def test_every_exemption_states_its_reason(self):
         for name, reason in UNGATED_BY_DESIGN.items():
+            assert len(reason.split()) >= 8, (
+                f"{name}: an allow-list entry without an argued reason "
+                "is a hole")
+
+
+#: The read sibling of `OWNERSHIP_CHECKS`: a name here proves a route ASKED
+#: who is calling, not merely that it accepted a `Request`. `_for_player` and
+#: `_may_move` are indirections, not primitives -- neither calls `_reader` or
+#: `guard` from inside the ROUTE's own body, only from inside a helper the
+#: route calls, so walking only the route would not see through them. Each
+#: is named here only because its OWN body is checked below (or, for
+#: `_may_move`, by `test_the_second_door_still_falls_through_to_the_guard`
+#: above) to actually reach a real caller check -- the same earning
+#: `test_may_touch_still_asks_the_ownership_question` already requires of
+#: `may_touch`.
+CALLER_CHECKS = frozenset({
+    "dm_only", "guard", "may_touch", "_reader", "reader_of", "audience",
+    "may_see", "_for_player", "_may_move",
+})
+
+#: A route that takes a `Request` and calls nothing in `CALLER_CHECKS`, kept
+#: to a list the same way `UNGATED_BY_DESIGN` is: a name here needs a reason
+#: about the CONTENT, never about the caller, because there IS no per-caller
+#: branch for a check to gate.
+CONTENT_SAFE_WITHOUT_A_CALLER_CHECK: dict[str, str] = {
+    "ask_what_we_know": (
+        "PlayerRetriever only ever returns REVEALED rows, so the DM asking "
+        "this gets exactly what a player would -- the docstring says so on "
+        "purpose: 'the DM gets the same narrow answer here'. There is no "
+        "DM-shaped branch here for a caller check to gate."),
+}
+
+
+class TestEveryRouteThatCanAskActuallyDoes:
+    """`test_every_route_can_ask_who_is_calling` above proves a route ACCEPTS
+    a `Request`. It does not prove the route ever looks at it -- proven by
+    mutation: a handler taking `Request`, never touching it, and returning
+    the full seat roster with real email addresses left all 22 tests in this
+    file green. That is not hypothetical; it is `find_elements`'s shape from
+    the audit that produced this branch. `test_each_mutating_route_calls_the_
+    guard`, thirty lines above, already walks the write side's bodies for
+    exactly this reason -- this is the same check for reads."""
+
+    def test_every_route_that_takes_a_request_asks_it_something(self):
+        ignoring = []
+        for node, _verbs in _handlers(ALL_ROUTE_FILES):
+            if node.name in UNGATED_BY_DESIGN:
+                continue
+            annotations = {
+                a.annotation.id
+                for a in [*node.args.args, *node.args.kwonlyargs]
+                if isinstance(a.annotation, ast.Name)
+            }
+            if "Request" not in annotations:
+                continue  # caught by test_every_route_can_ask_who_is_calling
+            if node.name in CONTENT_SAFE_WITHOUT_A_CALLER_CHECK:
+                continue
+            calls = set()
+            for n in ast.walk(node):
+                if not isinstance(n, ast.Call):
+                    continue
+                if isinstance(n.func, ast.Name):
+                    calls.add(n.func.id)
+                elif isinstance(n.func, ast.Attribute):
+                    calls.add(n.func.attr)
+            if not calls & CALLER_CHECKS:
+                ignoring.append(node.name)
+        assert not ignoring, (
+            "routes that take a Request and never call anything that asks "
+            f"who is calling: {ignoring}")
+
+    def test_for_player_still_asks_who_is_calling(self):
+        """`_for_player` is in `CALLER_CHECKS` only because its body calls
+        `_reader`. Hollow it out and `read_pins` goes unguarded while the
+        sweep above stays green."""
+        tree = ast.parse(
+            Path("backend/api/routes/table.py").read_text(encoding="utf-8"))
+        bodies = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "_for_player"
+        ]
+        assert len(bodies) == 1, "_for_player is named in CALLER_CHECKS but not defined"
+        calls = {
+            n.func.id for n in ast.walk(bodies[0])
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+        }
+        assert "_reader" in calls, (
+            "_for_player no longer calls _reader -- the sweep cannot see "
+            "that through the routes that call it")
+
+    def test_the_caller_check_exemptions_still_exist(self):
+        names = {node.name for node, _ in _handlers(ALL_ROUTE_FILES)}
+        assert set(CONTENT_SAFE_WITHOUT_A_CALLER_CHECK) <= names
+
+    def test_every_caller_check_exemption_states_its_reason(self):
+        for name, reason in CONTENT_SAFE_WITHOUT_A_CALLER_CHECK.items():
             assert len(reason.split()) >= 8, (
                 f"{name}: an allow-list entry without an argued reason "
                 "is a hole")
@@ -380,3 +474,98 @@ class TestTheGuardActuallyRefuses:
             n = session.run("MATCH (c:Campaign {slug:$s}) RETURN count(c) AS n",
                             {"s": f"{self.PREFIX}-typo"}).single()["n"]
         assert n == 0
+
+
+#: Every module in the read surface that could hold a query naming an
+#: `:Asset`. Wider than any one router: `CAST_PLAYER` lives in
+#: `backend/player/reader.py` and `MAPS_OF`/`MAPS_PLAYER`'s twin lives in
+#: `backend/campaign/maps.py`, not in the route file that calls them.
+ASSET_MODULES: tuple[Path, ...] = (
+    Path("backend/api/routes/table.py"),
+    Path("backend/player/reader.py"),
+    Path("backend/campaign/maps.py"),
+    Path("backend/campaign/assets.py"),
+)
+
+#: Every query constant in `ASSET_MODULES` that hands an asset's id back to
+#: a caller, with the reason it may. THIS IS THE INVARIANT `read_asset`'s
+#: `UNGATED_BY_DESIGN` entry rests on -- "unguessable while nothing ungated
+#: hands ids out" -- made into something that goes red the day a new emitter
+#: is added, rather than something re-verified by hand-grep, which on this
+#: branch was done twice and wrong the first time. A name here without a
+#: reason a reviewer can reject is a hole, the same discipline
+#: `UNGATED_BY_DESIGN` keeps.
+ASSET_ID_EMITTERS: dict[str, str] = {
+    "CAST_PLAYER": (
+        "REVEALED-anchored: every id emitted here belongs to an entity the "
+        "table was already granted, the same grant /log answers from."),
+    "MAPS_PLAYER": (
+        "REVEALED-anchored, same shape as CAST_PLAYER: the grant a player "
+        "already holds, not a fact about who is asking."),
+    "MAPS_OF": (
+        "the DM's own maps for their own table -- list_maps only reaches "
+        "this query once player.audience has already said DM."),
+    "PORTRAITS": (
+        "carries no anchor of its own; its only caller, read_portraits, "
+        "calls player.may_see before this query ever runs and returns an "
+        "empty list instead for an entity the reader may not see."),
+    "WRITE": (
+        "mints a brand-new id and hands it back to whoever just uploaded "
+        "the picture; only reachable via /asset/upload, which calls guard "
+        "before this query runs at all."),
+}
+
+
+def _cypher_constants(paths: tuple[Path, ...]) -> list[tuple[Path, str, str]]:
+    """Every module-level `NAME = \"\"\"...\"\"\"` assignment, as (path, name, text)."""
+    found = []
+    for path in paths:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in tree.body:
+            if not isinstance(node, ast.Assign) or len(node.targets) != 1:
+                continue
+            target = node.targets[0]
+            if not isinstance(target, ast.Name):
+                continue
+            if not (isinstance(node.value, ast.Constant)
+                    and isinstance(node.value.value, str)):
+                continue
+            found.append((path, target.id, node.value.value))
+    return found
+
+
+def _asset_id_emitters(paths: tuple[Path, ...]) -> set[str]:
+    """Every constant whose text both MATCHes a `:Asset` and RETURNs its
+    `.id` -- the two-part shape a query needs to hand an id to a caller.
+    Binding the variable letter to the label first means a query that reuses
+    a letter for something else entirely (an entity, say) is never mistaken
+    for one that emits an asset id."""
+    emitters = set()
+    for _path, name, text in _cypher_constants(paths):
+        for var in re.findall(r"\(\s*(\w+)\s*:Asset\b", text):
+            if re.search(rf"\b{re.escape(var)}\.id\b", text):
+                emitters.add(name)
+    return emitters
+
+
+class TestNoUngatedRouteHandsOutAnAssetId:
+    """`read_asset`'s exemption from `UNGATED_BY_DESIGN` is only true while
+    its 256-bit id stays unguessable -- which holds only while nothing
+    ungated hands one out. That was a claim verified by hand-grep, twice on
+    this branch, wrong the first time; this is the sweep that holds it."""
+
+    def test_there_are_queries_to_check(self):
+        assert len(_cypher_constants(ASSET_MODULES)) > 5
+
+    def test_every_asset_id_emitter_is_accounted_for(self):
+        found = _asset_id_emitters(ASSET_MODULES)
+        known = set(ASSET_ID_EMITTERS)
+        assert found == known, (
+            f"unargued asset-id emitters: {found - known}; "
+            f"stale allow-list entries: {known - found}")
+
+    def test_every_entry_states_its_reason(self):
+        for name, reason in ASSET_ID_EMITTERS.items():
+            assert len(reason.split()) >= 8, (
+                f"{name}: an allow-list entry without an argued reason "
+                "is a hole")

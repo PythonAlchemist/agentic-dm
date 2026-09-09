@@ -192,3 +192,62 @@ class TestRunsATable:
             {"slug": self.SLUG}).consume()
         row = graph.run(roles.RUNS_A_TABLE, {"reader": ""}).single()
         assert bool(row["runs"]) is False
+
+
+class TestTablesFor:
+    """Moved here from `homebrew.py`'s `MY_TABLES`, which asked this only of
+    `/campaigns`. `/table/log`'s membership gate now asks the same question
+    of one slug, so this is the shared answer both rely on."""
+
+    PREFIX = "pytest-tablesfor"
+    SLUG = f"{PREFIX}-camp"
+    OTHER = f"{PREFIX}-other"
+
+    @pytest.fixture
+    def graph(self):
+        with neo4j_session() as session:
+            def clean(s):
+                for slug in (self.SLUG, self.OTHER):
+                    s.run("MATCH (n) WHERE n.campaign = $c DETACH DELETE n",
+                          {"c": slug}).consume()
+                    s.run("MATCH (c:Campaign {slug:$c}) DETACH DELETE c",
+                          {"c": slug}).consume()
+
+            clean(session)
+            session.run(
+                "CREATE (:Campaign {slug:$slug, campaign:$slug, owner:'ana'}) "
+                "CREATE (:Campaign {slug:$other, campaign:$other, owner:''})",
+                {"slug": self.SLUG, "other": self.OTHER}).consume()
+            session.execute_write(lambda tx: roles.seat(
+                tx, slug=self.SLUG, reader="ben", role=roles.PLAYER))
+            yield session
+            clean(session)
+
+    def test_the_owner_is_a_member(self, graph):
+        assert self.SLUG in roles.tables_for(graph, reader="ana")
+
+    def test_a_seated_player_is_a_member(self, graph):
+        assert self.SLUG in roles.tables_for(graph, reader="ben")
+
+    def test_a_stranger_belongs_nowhere(self, graph):
+        assert roles.tables_for(graph, reader="nobody-here") == frozenset()
+
+    def test_neither_table_leaks_into_the_other(self, graph):
+        assert roles.tables_for(graph, reader="ben") == {self.SLUG}
+
+    def test_an_empty_reader_gets_nothing_even_against_an_unowned_slug(self, graph):
+        """`c.owner = ''` on `OTHER` must never match an anonymous reader --
+        the same invariant `RUNS_A_TABLE`'s empty-reader guard protects."""
+        assert roles.tables_for(graph, reader="") == frozenset()
+
+    def test_the_query_itself_refuses_the_empty_reader(self, graph):
+        """Belt AND braces, the same argument `TestRunsATable` makes: even a
+        caller that skips the Python guard must not match an empty-reader
+        seat, whether or not `seat()` can create one today."""
+        graph.run(
+            "MATCH (c:Campaign {slug:$slug}) "
+            "MERGE (p:Player {reader:'', campaign:$slug}) "
+            "MERGE (p)-[r:PLAYS_IN]->(c) SET r.role = 'dm'",
+            {"slug": self.SLUG}).consume()
+        row = graph.run(roles.TABLES_FOR, {"reader": ""}).single()
+        assert list(row["slugs"]) == []

@@ -104,17 +104,6 @@ class OrderRequest(BaseModel):
     after: str | None = None
 
 
-#: The tables this reader has any claim on: owned, or seated at (either
-#: chair). `campaign` is a property on `:Player`, the shape `roles.SEAT`
-#: writes.
-MY_TABLES = """
-MATCH (c:Campaign)
-WHERE c.owner = $reader
-   OR EXISTS { MATCH (:Player {reader:$reader, campaign:c.slug}) }
-RETURN collect(c.slug) AS slugs
-"""
-
-
 @router.get("/campaigns")
 def campaigns(http: Request) -> dict:
     """The campaigns this reader may see, with what each draws on.
@@ -125,14 +114,19 @@ def campaigns(http: Request) -> dict:
     the tables they sit at; an owner sees their own; the open deployment
     (nobody identified) keeps the full list, because there is one person at
     the machine and the picker is theirs.
+
+    `roles.tables_for` IS THE SAME PREDICATE `/table/log`'s membership gate
+    reuses, moved out of this module so the second caller does not have to
+    restate the WHERE clause -- see `roles.tables_for`'s docstring.
     """
+    from backend.campaign import roles
+
     reader = auth.reader_of(http)
     try:
         with read_only_session() as session:
             found = store.read_campaigns(session)
             if reader:
-                row = session.run(MY_TABLES, {"reader": reader}).single()
-                mine = set(row["slugs"]) if row else set()
+                mine = roles.tables_for(session, reader=reader)
                 found = [c for c in found if c.slug in mine]
             return {
                 "campaigns": [
@@ -429,6 +423,16 @@ def dm_only(http: Request, campaign: str, why: str = WHY_DM_ONLY) -> None:
     convenience early-return that trusts a caller instead of checking them.
     The fix for a locked-out new DM is a table to run, not a wider gate.
 
+    TWO REASONS TO BE REFUSED HERE, NOT ONE. A reader who is seated
+    somewhere -- as a PLAYER, since the owner-or-dm branch above already let
+    a DM through -- knows what a table is, and `why` is the caller's own
+    reason for refusing them (`/lab/reset` says a reset is the DM's to
+    press). A reader seated nowhere at all has no table for that reason to
+    be about, and `WHY_NO_TABLE` is what tells THEM what to do. Collapsing
+    both into `why` is the exact wrong-refusal `WHY_NO_TABLE` exists to fix,
+    reintroduced one call further out -- which is what `/lab/reset` did by
+    passing its own string here before this branch existed to catch it.
+
     A DM IS UNAFFECTED, and so is the open deployment.
     """
     from backend.campaign import roles
@@ -438,9 +442,10 @@ def dm_only(http: Request, campaign: str, why: str = WHY_DM_ONLY) -> None:
         if not auth.gated():
             return
         with read_only_session() as session:
-            if not roles.runs_a_table(session, reader=who):
-                raise HTTPException(status_code=403, detail=WHY_NO_TABLE)
-        return
+            if roles.runs_a_table(session, reader=who):
+                return
+            detail = why if roles.tables_for(session, reader=who) else WHY_NO_TABLE
+        raise HTTPException(status_code=403, detail=detail)
     with read_only_session() as session:
         if player.audience(session, slug=campaign, reader=who) != player.DM:
             raise HTTPException(status_code=403, detail=why)
@@ -816,11 +821,17 @@ async def draft_expansion(http: Request, request: DraftRequest) -> dict:
     already exists, and a card that confused them would offer Store on a path
     that raises `AlreadyStored`.
 
-    GUARDED LIKE ANY OTHER SPEND. This calls the model on the DM's key about
-    a specific entity by id -- a player who knows or guesses an id could make
-    the table's own book narrate anything unrevealed, on someone else's bill.
+    GATED LIKE ANY OTHER SPEND, WITHOUT THE CLAIM. This calls the model on
+    the DM's key about a specific entity by id -- a player who knows or
+    guesses an id could make the table's own book narrate anything
+    unrevealed, on someone else's bill. `may_touch`, NOT `guard`: this
+    route's own docstring says it "stores nothing", and `guard`'s auto-claim
+    is exactly the thing `may_touch` was built to withhold from a route
+    shaped like that -- `/plan-cluster` makes the same argument for the same
+    reason. Handing `guard` to a read-shaped route would let a player become
+    the owner of an unclaimed slug by drafting against it once.
     """
-    guard(http, request.campaign)
+    may_touch(http, request.campaign)
     from backend.agents import canon_context, generator
     from backend.canon.retrieval import CanonRetriever
     from backend.core.config import settings

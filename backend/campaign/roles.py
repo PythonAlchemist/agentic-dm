@@ -102,6 +102,45 @@ RETURN $reader <> '' AND (EXISTS {
 """
 
 
+TABLES_FOR = """
+MATCH (c:Campaign)
+WHERE $reader <> '' AND (
+  c.owner = $reader
+  OR EXISTS { MATCH (:Player {reader:$reader})-[:PLAYS_IN]->(c) }
+)
+RETURN collect(c.slug) AS slugs
+"""
+
+
+def tables_for(tx, *, reader: str) -> frozenset[str]:
+    """Every table this reader has a claim on: owns, or holds a seat at
+    (either chair).
+
+    MOVED HERE FROM `homebrew.py`, where it was `MY_TABLES` and answered only
+    `/campaigns`'s "which of these are mine" -- `/log`'s membership question
+    ("does this reader belong at THIS table") is the same predicate asked of
+    one slug instead of all of them, so this is reused rather than a second
+    query making the same argument.
+
+    THE GUARD IS IN THE QUERY, NOT JUST THE CALLER, the same belt-and-braces
+    reasoning `RUNS_A_TABLE` above earns with
+    `test_the_query_itself_refuses_the_empty_reader`: an empty reader must
+    match nothing on either branch even if a caller forgets to check first.
+    `MY_TABLES` relied on a Python `if reader:` at its one call site instead --
+    fine while that stayed the only caller, not once a second one relies on
+    the query being safe by itself.
+
+    THE SEAT BRANCH WALKS THE EDGE, not a `Player` node's `campaign`
+    property. `RUNS_A_TABLE` matches a `dm` seat the same way; matching the
+    property instead would trust a field `SEAT` happens to set alongside the
+    edge rather than the edge `PLAYS_IN` itself records.
+    """
+    if not reader:
+        return frozenset()
+    row = tx.run(TABLES_FOR, {"reader": reader}).single()
+    return frozenset(row["slugs"]) if row else frozenset()
+
+
 def runs_a_table(tx, *, reader: str) -> bool:
     """Whether this reader runs SOME table: owns a campaign, or sits in a
     `dm` chair at one.

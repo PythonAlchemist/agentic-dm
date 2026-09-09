@@ -7,6 +7,7 @@ calls it.
 """
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from backend.api import auth
@@ -418,6 +419,27 @@ class TestTheAdventureLog:
         got = _as(PLAYER_TOKEN).get("/api/table/log", params={"campaign": SLUG})
         assert "coachman" in got.text and "Strahd" not in got.text
 
+    def test_the_dm_may_read_their_own_log(self, table):
+        got = _as(DM_TOKEN).get("/api/table/log", params={"campaign": SLUG})
+        assert got.status_code == 200
+
+    def test_a_stranger_to_the_table_may_not_read_its_log(self, table):
+        """`read_log` took no `Request` and could not tell a seated player
+        from any other valid token on the deployment -- any campaign slug,
+        including one this reader has never sat at. `ben` is seated at
+        `SLUG`, not at `other`."""
+        other = f"{PREFIX}-other-log"
+        with neo4j_session() as s:
+            s.run("MATCH (c:Campaign {slug:$c}) DETACH DELETE c",
+                  {"c": other}).consume()
+            s.run("CREATE (:Campaign {slug:$c, campaign:$c, name:'O', "
+                  "owner:'ana'})", {"c": other}).consume()
+        got = _as(PLAYER_TOKEN).get("/api/table/log", params={"campaign": other})
+        with neo4j_session() as s:
+            s.run("MATCH (c:Campaign {slug:$c}) DETACH DELETE c",
+                  {"c": other}).consume()
+        assert got.status_code == 403
+
 
 class TestThePartysPockets:
     def test_a_player_does_not_read_an_npc_s_inventory(self, table):
@@ -532,6 +554,29 @@ class TestOmittingTheCampaignIsNotAWayIn:
         monkeypatch.setattr(auth, "_PRIMED", True)
         dm_only(_Req(""), "")  # must not raise
 
+    def test_a_first_run_reader_gets_the_actionable_refusal(self, table):
+        """Seated nowhere, owns nothing: `WHY_NO_TABLE` -- the message that
+        tells THEM what to do -- not the caller's own reason, which was
+        written for someone who already has a table."""
+        from backend.api.routes.homebrew import WHY_NO_TABLE, dm_only
+
+        with pytest.raises(HTTPException) as raised:
+            dm_only(_Req("nobody-has-ever-seated-this-reader"), "",
+                    "resetting a lab session is your DM's to do")
+        assert raised.value.detail == WHY_NO_TABLE
+
+    def test_a_seated_player_gets_the_callers_own_reason(self, table):
+        """`ben` is seated as a PLAYER at `SLUG` and owns nothing, so
+        `runs_a_table` still refuses them -- but they know what a table is,
+        so the caller's own refusal is the actionable one, not `WHY_NO_TABLE`.
+        This is `/lab/reset`'s exact shape, called directly so the test pins
+        the gate rather than spending a real reset."""
+        from backend.api.routes.homebrew import dm_only
+
+        with pytest.raises(HTTPException) as raised:
+            dm_only(_Req("ben"), "", "resetting a lab session is your DM's to do")
+        assert raised.value.detail == "resetting a lab session is your DM's to do"
+
 
 class TestTheDmsInstrumentsAreClosedToPlayers:
     def test_find_elements_is_refused(self, table):
@@ -605,6 +650,30 @@ class TestHomebrewIsTheOwnersDesk:
             s.run("MATCH (c:Campaign {slug:$c}) DETACH DELETE c",
                   {"c": unowned}).consume()
         assert owner == "", "a dry run claimed the slug"
+
+    def test_draft_expansion_does_not_claim_an_unowned_slug_either(self, table):
+        """`draft-expansion`'s own docstring says it "stores nothing"; it was
+        given `guard` anyway, which claims an unclaimed slug for whoever
+        drafts against it once. Same shape as `plan-cluster` above, same
+        fix: `may_touch`, never `guard`, for a route that spends or discloses
+        without writing."""
+        from backend.campaign import ownership
+
+        unowned = f"{PREFIX}-unclaimed-draft"
+        with neo4j_session() as s:
+            s.run("MATCH (c:Campaign {slug:$c}) DETACH DELETE c",
+                  {"c": unowned}).consume()
+            s.run("CREATE (:Campaign {slug:$c, campaign:$c, name:'U'})",
+                  {"c": unowned}).consume()
+        got = _as(DM_TOKEN).post("/api/homebrew/draft-expansion", json={
+            "campaign": unowned, "entity_id": f"{PREFIX}:nonexistent"})
+        assert got.status_code == 404, got.text
+        with neo4j_session() as s:
+            owner = s.execute_read(
+                lambda tx: ownership.owner_of(tx, unowned))
+            s.run("MATCH (c:Campaign {slug:$c}) DETACH DELETE c",
+                  {"c": unowned}).consume()
+        assert owner == "", "a dry call claimed the slug"
 
     def test_a_player_sees_only_their_own_tables(self, table):
         other = f"{PREFIX}-other"
