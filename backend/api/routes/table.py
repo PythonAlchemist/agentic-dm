@@ -877,8 +877,12 @@ def read_sittings(http: Request, campaign: str) -> dict:
             "mine": mine,
         }
         if as_dm:
-            one["who"] = {"yes": row["yes"], "no": row["no"],
-                          "maybe": row["maybe"]}
+            # `who_said`, not `who` -- `Sittings.tsx` already has a `who:
+            # Whoami` prop for the viewer's own identity, and this is the
+            # roster of everyone else's answers. Nothing reads this field
+            # yet, but the name collision would be a trap for whoever does.
+            one["who_said"] = {"yes": row["yes"], "no": row["no"],
+                                "maybe": row["maybe"]}
         shaped.append(one)
     return {"sittings": shaped}
 

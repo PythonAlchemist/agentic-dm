@@ -685,7 +685,7 @@ class TestSittingsCountWithoutNaming:
             "/api/table/sittings", params={"campaign": SLUG}).json()["sittings"][0]
         assert row["yes"] == 1 and row["no"] == 0 and row["maybe"] == 0
         assert row["mine"] == "yes"
-        assert "who" not in row, "the roster leaked into a player payload"
+        assert "who_said" not in row, "the roster leaked into a player payload"
 
     def test_the_dm_still_sees_who_said_what(self, table):
         sitting = self._sitting()
@@ -693,4 +693,4 @@ class TestSittingsCountWithoutNaming:
             "campaign": SLUG, "sitting": sitting, "answer": "no"})
         row = _as(DM_TOKEN).get(
             "/api/table/sittings", params={"campaign": SLUG}).json()["sittings"][0]
-        assert row["who"]["no"] == ["ben"] and row["no"] == 1
+        assert row["who_said"]["no"] == ["ben"] and row["no"] == 1

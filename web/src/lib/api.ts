@@ -881,8 +881,11 @@ export interface Sitting {
   unanswered: number
   /** This reader's own answer, or `''`. The payload never names anyone else's. */
   mine: 'yes' | 'no' | 'maybe' | ''
-  /** DM payload only: who said what. Absent from a player's rows. */
-  who?: { yes: string[]; no: string[]; maybe: string[] }
+  /** DM payload only: who said what. Absent from a player's rows.
+   *  Named `who_said`, not `who` -- `Sittings.tsx` already has a `who:
+   *  Whoami` prop for the viewer's own identity, and the two are not the
+   *  same thing. */
+  who_said?: { yes: string[]; no: string[]; maybe: string[] }
 }
 
 export interface BookRow {

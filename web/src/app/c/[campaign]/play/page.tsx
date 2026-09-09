@@ -143,8 +143,15 @@ export default function PlayPage() {
                 >
                   <span className="tabular-nums">#{s.number}</span>
                   <span className="truncate">{s.title || 'untitled'}</span>
+                  {/* DM PAYLOAD ONLY. `covered`/`planned` are absent from a
+                      player's rows -- not zero, absent -- so a player who
+                      navigates here directly sees no count rather than a
+                      false one. The span still reserves the row's height so
+                      the list does not jump when it is empty. */}
                   <span className="ml-auto shrink-0 text-label tabular-nums text-ink-faint">
-                    {s.covered}/{s.planned}
+                    {s.covered !== undefined && s.planned !== undefined
+                      ? `${s.covered}/${s.planned}`
+                      : ' '}
                   </span>
                 </button>
               </li>

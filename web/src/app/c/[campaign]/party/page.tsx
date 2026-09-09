@@ -351,9 +351,14 @@ function TableParty({ campaign }: { campaign: string }) {
         <section className="mt-8">
           <h2 className="label text-ink-faint">At the table</h2>
           <ul className="mt-2 flex flex-col">
-            {seats.map((seat) => (
+            {seats.map((seat, index) => (
+              // INDEX, NOT `seat.reader`. The server now truncates `reader`
+              // to a display name for non-DM viewers, so two players sharing
+              // a local part (kira@a.com, kira@b.com) collide on the same
+              // key. The list is server-ordered and static within a render,
+              // so the index is stable where the name no longer is.
               <li
-                key={seat.reader}
+                key={index}
                 className={`flex h-9 items-center gap-3 rounded-md px-2 ${CHROME.row}`}
               >
                 {/* THE LOCAL PART, NOT THE WHOLE ADDRESS -- see `atTable`
