@@ -914,6 +914,18 @@ export interface LogNight {
   learned: { id: string; name: string; kind: 'scene' | 'who' }[]
 }
 
+/** One row of the Cast room. `portrait` is an asset id or '' — the backend
+ *  joins it so the room does not fire one /portraits call per member. */
+export type CastMember = {
+  id: string
+  name: string
+  kind: string
+  as_name: string
+  at_session: string
+  blurb: string
+  portrait: string
+}
+
 export const tableAPI = {
   /** The adventure so far. Open to everyone at the table: it reports grants,
    *  and a grant IS the permission. */
@@ -1113,6 +1125,14 @@ export const tableAPI = {
     return postTo<{ id: string; name: string }>('/table/map', {
       campaign, name, place, asset,
     })
+  },
+
+  cast(campaign: string): Promise<{ cast: CastMember[] }> {
+    return getJSON(`/table/cast?${query({ campaign })}`)
+  },
+
+  closeSession(campaign: string, session: string): Promise<{ closed: number }> {
+    return post('/table/session/close', { campaign, session })
   },
 
   /** `preview` asks for the player's view of a map you run. It cannot ask for
