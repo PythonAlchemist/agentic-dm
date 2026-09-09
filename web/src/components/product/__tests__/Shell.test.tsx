@@ -27,23 +27,22 @@ describe('the player nav', () => {
     seat = { identified: true, role: 'player', reader: 'kira' }
   })
 
-  it('is the four rooms', async () => {
+  it('is the five rooms', async () => {
     render(<Shell campaign="p13-home" section="tonight"><div /></Shell>)
     await waitFor(() => expect(screen.getByText('Tonight')).toBeTruthy())
-    for (const room of ['Tonight', 'Party', 'Cast', 'Journal']) {
+    for (const room of ['Tonight', 'Party', 'Cast', 'Journal', 'Maps']) {
       expect(screen.getByText(room)).toBeTruthy()
     }
   })
 
-  it('offers no Character or Maps room while they cannot be read', async () => {
+  it('offers no Character room while it cannot be read', async () => {
     // Character is blocked on ddb-mcp reading a full sheet: 4 of 5 of this
     // table's D&D Beyond characters are private, and the authenticated scrape
-    // returns race, class and abilities only. Maps has no index route yet.
-    // A nav item leading to a room that fails or 404s is worse than none.
+    // returns race, class and abilities only. A nav item leading to a room
+    // that fails for most of the table is worse than none.
     render(<Shell campaign="p13-home" section="tonight"><div /></Shell>)
     await waitFor(() => expect(screen.getByText('Tonight')).toBeTruthy())
     expect(screen.queryByText('Character')).toBeNull()
-    expect(screen.queryByText('Maps')).toBeNull()
   })
 
   it('shows a player none of the DM rooms and no Lab', async () => {
@@ -99,8 +98,9 @@ describe('the DM nav', () => {
     render(<Shell campaign="p13-home" section="prep"><div /></Shell>)
     await waitFor(() => expect(screen.getByText('Prep')).toBeTruthy())
     // 'Tonight' and 'Cast' are the player's names for rooms a DM reaches by
-    // other doors; 'Journal' is the player's name for Log.
-    for (const playerOnly of ['Tonight', 'Cast', 'Journal']) {
+    // other doors; 'Journal' is the player's name for Log; 'Maps' is the
+    // player's index onto rooms a DM reaches through Play.
+    for (const playerOnly of ['Tonight', 'Cast', 'Journal', 'Maps']) {
       expect(screen.queryByText(playerOnly)).toBeNull()
     }
   })

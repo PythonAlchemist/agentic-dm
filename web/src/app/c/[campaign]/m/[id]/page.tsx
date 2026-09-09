@@ -7,6 +7,7 @@ import { useParams } from 'next/navigation'
 import { Shell } from '@/components/product/Shell'
 import { tableAPI, type Found, type MapRow, type Pin } from '@/lib/api'
 import { CHROME, SOURCE } from '@/lib/palette'
+import { useRuns } from '@/lib/role'
 
 /**
  * A map, and the things a DM has put on it.
@@ -25,11 +26,19 @@ import { CHROME, SOURCE } from '@/lib/palette'
  * you want to see exactly what they will see, and the toggle asks the API for
  * the player's view rather than hiding things locally -- a client-side filter
  * would be a picture of safety rather than the thing itself.
+ *
+ * THE SHELL SECTION FOLLOWS THE SEAT, NOT A CONSTANT. This page used to hand
+ * `Shell` a hardcoded `section="play"` -- a DM's own tab -- so a player
+ * following a map link from the new Maps room saw nothing lit in their own
+ * nav. `useRuns` is gated `=== true`, never truthiness: the in-flight `null`
+ * before `whoami` resolves must land a reader on `"maps"`, the narrower,
+ * player-safe tab, not flash `"play"` and then correct.
  */
 export default function MapPage() {
   const params = useParams<{ campaign: string; id: string }>()
   const campaign = decodeURIComponent(params.campaign)
   const mapId = decodeURIComponent(params.id)
+  const runs = useRuns(campaign)
 
   const [maps, setMaps] = useState<MapRow[]>([])
   const [pins, setPins] = useState<Pin[]>([])
@@ -89,7 +98,7 @@ export default function MapPage() {
   return (
     <Shell
       campaign={campaign}
-      section="play"
+      section={runs === true ? 'play' : 'maps'}
       aside={
         <button
           onClick={() => setPreview((was) => !was)}

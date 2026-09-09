@@ -37,17 +37,14 @@ import { CHROME } from '@/lib/palette'
  * rather than locked. An empty screen and a locked one are the two states a
  * reader must never confuse, because only one of them is worth waiting for.
  *
- * FOUR ROOMS, NOT SIX. A player gets Tonight, Party, Cast and Journal.
- * Character and Maps are missing on purpose, for the same reason the fork
- * above exists. Character is blocked on `ddb-mcp` reading a full sheet: 4 of
- * 5 of this table's D&D Beyond characters are private, and the authenticated
- * scrape returns race, class and ability scores -- nothing a sheet needs. A
- * nav item leading to a room that fails for most of the table is the same
- * mistake as the locked doors this fork exists to remove -- it just fails
- * later. Maps has no index route: `src/app/c/[campaign]/` has `m/[id]` for a
- * single map and no page to land on, so a nav entry would 404. Character
- * lands when `ddb-mcp` can read a full sheet; Maps lands with its index
- * route.
+ * FIVE ROOMS, NOT SIX. A player gets Tonight, Party, Cast, Journal and Maps.
+ * Character alone is missing on purpose, for the same reason the fork above
+ * exists: it is blocked on `ddb-mcp` reading a full sheet. 4 of 5 of this
+ * table's D&D Beyond characters are private, and the authenticated scrape
+ * returns race, class and ability scores -- nothing a sheet needs. A nav item
+ * leading to a room that fails for most of the table is the same mistake as
+ * the locked doors this fork exists to remove -- it just fails later.
+ * Character lands when `ddb-mcp` can read a full sheet.
  */
 export function Shell({
   campaign,
@@ -66,6 +63,7 @@ export function Shell({
     | 'told'
     | 'tonight'
     | 'cast'
+    | 'maps'
   children: ReactNode
   aside?: ReactNode
 }) {
@@ -154,6 +152,9 @@ export function Shell({
                 </Tab>
                 <Tab href={`/c/${campaign}/log`} on={section === 'log'}>
                   Journal
+                </Tab>
+                <Tab href={`/c/${campaign}/maps`} on={section === 'maps'}>
+                  Maps
                 </Tab>
               </>
             )}
