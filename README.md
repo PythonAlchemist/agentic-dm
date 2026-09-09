@@ -106,15 +106,17 @@ docker-compose up -d
 uvicorn backend.api.main:app --reload --host 0.0.0.0 --port 8000
 
 # Frontend (separate terminal)
-cd frontend && npm install && npm run dev
+cd web && npm install && npm run dev
 ```
 
 - API: `http://localhost:8000` · Swagger: `/docs` · Health: `/health`
-- Frontend: `http://localhost:5173`
+- Frontend: `http://localhost:3000`
 
-> The frontend defaults to `http://localhost:8000/api` (override with `VITE_API_URL`),
-> while `backend/core/config.py` has `api_port: int = 8001`. That setting is unused by the
-> uvicorn command above — pass `--port 8000` and they agree.
+> The frontend derives its API base from the host you loaded it on, so opening it
+> at `192.168.x.x:3000` talks to `192.168.x.x:8000` and the app works from a phone
+> on the same network. Override with `NEXT_PUBLIC_API_BASE`. Note that
+> `backend/core/config.py` has `api_port: int = 8001`, which the uvicorn command
+> above does not read — pass `--port 8000` and they agree.
 
 ### Ingesting content
 
@@ -204,7 +206,7 @@ agentic-dm/
 │   ├── shop/             # Shop generation, registry, SRD items
 │   ├── mcp-server/       # MCP server (graph access)
 │   └── scripts/          # CLI tools
-├── frontend/src/         # React 19 + Tailwind 4 + Vite
+├── web/src/              # Next.js 16 + React 19 + Tailwind 4
 ├── claude-plugins/       # dm-screen: printable DM screen PDFs from D&D Beyond
 ├── sessions/             # Generated DM screens and adventure assets
 ├── data/                 # PDFs, transcripts, audio (gitignored)
@@ -240,7 +242,7 @@ Environment variables (set in `.env`):
 | `RETRIEVAL_TOP_K` | Chunks retrieved | `5` |
 | `RERANK_TOP_K` | Chunks after reranking | `3` |
 | `API_PORT` | API port (unused when passing `--port`) | `8001` |
-| `VITE_API_URL` | Frontend → API base URL (frontend `.env`) | `http://localhost:8000/api` |
+| `NEXT_PUBLIC_API_BASE` | Frontend → API base URL (`web/.env`) | derived from the page's own host |
 
 **Optional dependency**: Discord NPC features need `discord.py`, which is *not* in
 `pyproject.toml`. Without it the bot manager logs a warning and those features are
