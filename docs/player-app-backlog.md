@@ -22,31 +22,54 @@ sites have the same missed coalesce, and `/table/revealed` hands any player the
 complete alias-to-truth mapping in one response. See
 `.superpowers/audits/alias-leak-surface.md`.
 
-## The player boundary — audited, planned
+## The player boundary — closed
 
-A full audit of all 76 HTTP routes (2026-09-09,
-`.superpowers/audits/player-boundary.md`) replaced the earlier guess of "nine
-routes take no `Request`". The real tally: 56 correctly gated, 6 ungated by
-design, **14 leaking**.
+Done, 2026-09-09, branch `feat/player-boundary`. The audit of all 76 HTTP
+routes found 14 leaking; two more turned up during the work — a `/portraits` →
+`/asset/{id}` chain, and `inventory.OPEN` handing back true names on the WRITE
+side that `PARTY_LEDGER` had just stopped handing back on the read side.
 
-**One is Critical and verified live.** `dm_only` (`backend/api/routes/homebrew.py:359`)
-reads `if not campaign: return`, and `/lab/chat` calls it as
-`dm_only(http, request.campaign or "", ...)`. A player token that simply omits
-the `campaign` field reaches the OpenAI call with the whole book in retrieval —
-confirmed by request, not by reading: with `campaign` supplied the route 403s,
-without it the request reached the model. This voids the spec's hardest rule,
-"no generative endpoint is exposed to a player, on any path". The fix is not a
-naive fail-closed, because `campaign: null` is legitimate for a DM in book-only
-Lab mode.
+The Critical: `dm_only` returned early on an empty campaign, so a player token
+that omitted one JSON field reached the DM's assistant with the whole book in
+retrieval, on the DM's key. Verified by request before and after.
 
-The rest, in the audit's fix order: `/lab/find-elements` ungated;
-`/table/revealed` unmasking every alias; `/homebrew/draft-expansion` letting a
-player generate prose about unrevealed entities on the DM's bill;
-`/table/seats` and `/table/sittings` shipping player email addresses;
-`/table/portraits` chaining into `/asset/{id}` for any unrevealed NPC's
-portrait; `/lab/reset` as the one ungated write.
+A CI tripwire now holds the line: a route that takes no `Request`, or takes one
+and never asks it anything, fails the build. Its allow-list requires an argued
+reason per entry, and both of its own guards refuse an emptied list.
 
-Being fixed under `docs/superpowers/plans/2026-09-09-player-boundary.md`.
+## The membership axis — open, and the next thing worth doing here
+
+`player.audience` returns PLAYER for a reader with no seat, so **every
+player-shaped read answers any valid token for any campaign slug**. This is a
+different axis from the one the boundary branch closed: that one was
+player-vs-DM *within* a table, this one is reader-vs-table.
+
+Two routes were closed because that branch's own surface reached them:
+`/homebrew/campaigns` (narrowed to the reader's own tables) and `/table/log`
+(whose ungated-by-design entry claimed a membership safety it could not
+deliver). Everything else on this axis is open. The loudest remaining is
+`/api/table/ask` — a stranger gets any table's revealed passages — and its
+exemption entry now says so in as many words.
+
+Deciding this properly means answering what a reader with no seat should see at
+all, which is a design question rather than a patch. `roles.tables_for` already
+exists as the predicate.
+
+### Smaller, filed alongside
+
+- `main.py`'s two routes sit outside both sweeps.
+- `ALL_ROUTE_FILES` is hand-maintained with no test that it covers every router.
+- The asset-id sweep walks module-level string constants only; the same Cypher
+  inlined in a handler passes green. Proven by mutation, not supposed.
+- `CALLER_CHECKS` matches a gate NAME appearing, not its result being used, so
+  `_reader(http)` called and discarded still passes.
+- `guard` auto-claims on first write, so an identified reader touching a
+  real-but-unclaimed legacy slug can become its owner.
+- Only four campaign pages gate on role client-side (`e/[id]`, `m/[id]`,
+  `party`, `s/[id]`). `Shell` hides a DM tab from a player's nav but does not
+  block direct navigation, so typing `/play` or `/settings` renders DM chrome.
+  Not a data leak now the routes are shaped, but the client has no consistent
+  story about who a page is for.
 
 ## Blocked on data that does not exist yet
 
