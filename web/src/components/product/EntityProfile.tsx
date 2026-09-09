@@ -53,7 +53,16 @@ export function EntityProfile({
   // confusing about the one thing this line exists to say.
   const runs = useRuns(campaign)
   const yours = entity.plane === 'campaign'
-  const unnamed = !yours && !entity.named_by_book
+  // `◇ INVENTED` IS THE DM'S MARK, AND THIS PAGE IS NOW INDEXED BY CAST.
+  // `named_by_book` IS sent to a player -- `reader.py` returns it right beside
+  // the deliberate `null AS invented` -- so nothing in the payload stops this
+  // component from telling a player "no section of the book says this name".
+  // The gate has to, and it is `runs === true` rather than `!== false`:
+  // `role.ts` documents `null` as "not known yet", so the in-flight state
+  // fails closed and a player never sees a rose mark blink in and out. Same
+  // shape as `Portraits.tsx`. A player reading a canon-plane figure gets the
+  // BOOK branch, which is what their payload actually supports.
+  const unnamed = !yours && !entity.named_by_book && runs === true
   const quotes = entity.named_in.filter((n) => n.says.length > 0)
   const shown = compact ? quotes.slice(0, 3) : quotes
   const connections = compact ? entity.connections.slice(0, 5) : entity.connections
