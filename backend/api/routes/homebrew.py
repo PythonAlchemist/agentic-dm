@@ -104,12 +104,36 @@ class OrderRequest(BaseModel):
     after: str | None = None
 
 
+#: The tables this reader has any claim on: owned, or seated at (either
+#: chair). `campaign` is a property on `:Player`, the shape `roles.SEAT`
+#: writes.
+MY_TABLES = """
+MATCH (c:Campaign)
+WHERE c.owner = $reader
+   OR EXISTS { MATCH (:Player {reader:$reader, campaign:c.slug}) }
+RETURN collect(c.slug) AS slugs
+"""
+
+
 @router.get("/campaigns")
-def campaigns() -> dict:
-    """Every campaign, with what it draws on and how long its order is."""
+def campaigns(http: Request) -> dict:
+    """The campaigns this reader may see, with what each draws on.
+
+    THE READER'S TABLES, NOT THE DEPLOYMENT'S. This listed every table on the
+    deployment -- slug, name, books, homebrew section count: the existence
+    and size of other people's games -- to any token. A seated player sees
+    the tables they sit at; an owner sees their own; the open deployment
+    (nobody identified) keeps the full list, because there is one person at
+    the machine and the picker is theirs.
+    """
+    reader = auth.reader_of(http)
     try:
         with read_only_session() as session:
             found = store.read_campaigns(session)
+            if reader:
+                row = session.run(MY_TABLES, {"reader": reader}).single()
+                mine = set(row["slugs"]) if row else set()
+                found = [c for c in found if c.slug in mine]
             return {
                 "campaigns": [
                     {
@@ -322,6 +346,28 @@ def guard(http: Request, campaign: str) -> str:
     return owner
 
 
+def may_touch(http: Request, campaign: str) -> None:
+    """Refuse a read-shaped probe of a table this reader may not write to.
+
+    `guard` WITHOUT THE CLAIM. `plan-cluster` writes nothing -- the card calls
+    it on every keystroke -- but it answers with collisions against the
+    campaign's existing entities and canon aliases, which is a name oracle.
+    The check is the same `ownership.may_write` rule `guard` applies; what is
+    deliberately absent is the auto-claim, because a dry run against a typo'd
+    or unclaimed slug must not hand its caller the table.
+    """
+    from backend.campaign import ownership
+
+    reader = auth.reader_of(http)
+    with read_only_session() as session:
+        owner = ownership.owner_of(session, campaign)
+    if not ownership.may_write(owner, reader):
+        raise HTTPException(
+            status_code=403,
+            detail=f"{campaign!r} belongs to another reader",
+        )
+
+
 #: What a player is told when a DM-only surface refuses them.
 #:
 #: THE REASON HAS TO TRAVEL, because one gate now guards three different
@@ -401,13 +447,17 @@ def dm_only(http: Request, campaign: str, why: str = WHY_DM_ONLY) -> None:
 
 
 @router.post("/plan-cluster")
-def plan_cluster_route(request: ClusterRequest) -> dict:
+def plan_cluster_route(http: Request, request: ClusterRequest) -> dict:
     """What storing this WOULD do. Writes nothing.
 
     The card calls this on every edit -- a rename, a rejection, a collision
     resolved -- which is why `plan_cluster` is pure and why this reads rather
     than writes. It is the dry run, and `/store-cluster` is the apply.
+
+    `may_touch`, NOT `guard`: the same ownership rule, minus the auto-claim a
+    dry run must never make.
     """
+    may_touch(http, request.campaign)
     return _plan_for(request).as_dict()
 
 
@@ -753,7 +803,7 @@ def read_section(http: Request, section_id: str,
 
 
 @router.post("/draft-expansion")
-async def draft_expansion(request: DraftRequest) -> dict:
+async def draft_expansion(http: Request, request: DraftRequest) -> dict:
     """Write a draft for something the campaign already holds. Stores nothing.
 
     THE ELEMENT'S OWN RECORD IS THE CONTEXT. A stub knows its kind, its role
@@ -765,7 +815,12 @@ async def draft_expansion(request: DraftRequest) -> dict:
     they may produce: that one mints, this one describes something that
     already exists, and a card that confused them would offer Store on a path
     that raises `AlreadyStored`.
+
+    GUARDED LIKE ANY OTHER SPEND. This calls the model on the DM's key about
+    a specific entity by id -- a player who knows or guesses an id could make
+    the table's own book narrate anything unrevealed, on someone else's bill.
     """
+    guard(http, request.campaign)
     from backend.agents import canon_context, generator
     from backend.canon.retrieval import CanonRetriever
     from backend.core.config import settings

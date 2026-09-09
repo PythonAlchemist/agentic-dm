@@ -570,3 +570,53 @@ class TestTheDmsInstrumentsAreClosedToPlayers:
         assert _as(DM_TOKEN).get(
             "/api/table/revealed",
             params={"campaign": SLUG}).status_code == 200
+
+
+class TestHomebrewIsTheOwnersDesk:
+    def test_a_player_cannot_draft_about_the_dms_entities(self, table):
+        got = _as(PLAYER_TOKEN).post("/api/homebrew/draft-expansion", json={
+            "campaign": SLUG, "entity_id": f"{PREFIX}:anything"})
+        assert got.status_code == 403
+
+    def test_a_player_cannot_probe_names_with_a_dry_run(self, table):
+        """plan-cluster echoes collisions against the campaign's existing
+        entities and canon aliases -- "does the DM have an NPC named X"."""
+        got = _as(PLAYER_TOKEN).post("/api/homebrew/plan-cluster", json={
+            "campaign": SLUG, "kind": "npc", "title": "Rahadin", "body": "x"})
+        assert got.status_code == 403
+
+    def test_the_dry_run_does_not_claim_an_unowned_slug(self, table):
+        """`guard` auto-claims; a PREVIEW must not. A typo'd slug previewed
+        once must not become the previewer's table."""
+        from backend.campaign import ownership
+
+        unowned = f"{PREFIX}-unclaimed"
+        with neo4j_session() as s:
+            s.run("MATCH (c:Campaign {slug:$c}) DETACH DELETE c",
+                  {"c": unowned}).consume()
+            s.run("CREATE (:Campaign {slug:$c, campaign:$c, name:'U'})",
+                  {"c": unowned}).consume()
+        got = _as(DM_TOKEN).post("/api/homebrew/plan-cluster", json={
+            "campaign": unowned, "kind": "npc", "title": "Someone", "body": "x"})
+        assert got.status_code == 200, got.text
+        with neo4j_session() as s:
+            owner = s.execute_read(
+                lambda tx: ownership.owner_of(tx, unowned))
+            s.run("MATCH (c:Campaign {slug:$c}) DETACH DELETE c",
+                  {"c": unowned}).consume()
+        assert owner == "", "a dry run claimed the slug"
+
+    def test_a_player_sees_only_their_own_tables(self, table):
+        other = f"{PREFIX}-other"
+        with neo4j_session() as s:
+            s.run("MATCH (c:Campaign {slug:$c}) DETACH DELETE c",
+                  {"c": other}).consume()
+            s.run("CREATE (:Campaign {slug:$c, campaign:$c, name:'O', "
+                  "owner:'ana'})", {"c": other}).consume()
+        found = _as(PLAYER_TOKEN).get("/api/homebrew/campaigns").json()
+        slugs = [c["slug"] for c in found["campaigns"]]
+        with neo4j_session() as s:
+            s.run("MATCH (c:Campaign {slug:$c}) DETACH DELETE c",
+                  {"c": other}).consume()
+        assert SLUG in slugs, "a player's own table is theirs to see"
+        assert other not in slugs, "somebody else's table leaked into the list"

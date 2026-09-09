@@ -25,11 +25,12 @@ ROUTES: tuple[Path, ...] = (
     Path("backend/api/routes/table.py"),
 )
 
-#: Routes that POST and write NOTHING. `plan-cluster` is the dry run whose
-#: whole point is that it is pure -- the card calls it on every edit -- and
-#: `draft-expansion` returns a proposal the DM has not stored yet. Guarding
-#: them would refuse a reader a preview of their own material.
-READ_ONLY_POSTS = frozenset({"plan_cluster_route", "draft_expansion"})
+#: Empty since the fix round that gated the two former members: `plan-cluster`
+#: now calls `may_touch` (ownership without the claim) and `draft-expansion`
+#: calls `guard` -- both spend or disclose, so "read-only" stopped meaning
+#: "free for everyone". Kept as a constant so the sweep's shape survives the
+#: next route that genuinely belongs here, and every addition is argued.
+READ_ONLY_POSTS: frozenset[str] = frozenset()
 
 #: Either function refuses a write to a table this reader has no business
 #: making, but THEY ARE NOT ONE STRICTER THAN THE OTHER -- each admits a case
@@ -54,7 +55,7 @@ READ_ONLY_POSTS = frozenset({"plan_cluster_route", "draft_expansion"})
 #: function -- so `_may_move` has to be named here directly, the same way
 #: `dm_only` is, rather than the sweep trying to inline every helper a route
 #: might call.
-OWNERSHIP_CHECKS = frozenset({"guard", "dm_only", "_may_move"})
+OWNERSHIP_CHECKS = frozenset({"guard", "dm_only", "_may_move", "may_touch"})
 
 #: Writes a PLAYER is supposed to be able to make to a table they do not own.
 #:
@@ -138,6 +139,23 @@ class TestEveryWriteRouteIsGuarded:
             "_may_move no longer falls through to guard -- every route calling it "
             "is now unguarded, and the sweep above cannot see that"
         )
+
+    def test_may_touch_still_asks_the_ownership_question(self):
+        """`may_touch` is in OWNERSHIP_CHECKS only because its body applies
+        `ownership.may_write` and raises. Hollow it out and `plan-cluster`
+        goes unguarded while the sweep stays green."""
+        tree = ast.parse(
+            Path("backend/api/routes/homebrew.py").read_text(encoding="utf-8"))
+        bodies = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "may_touch"
+        ]
+        assert len(bodies) == 1, "may_touch is named in OWNERSHIP_CHECKS but not defined"
+        names = {
+            n.attr for n in ast.walk(bodies[0]) if isinstance(n, ast.Attribute)
+        }
+        assert "may_write" in names, (
+            "may_touch no longer consults ownership.may_write")
 
     def test_a_player_write_takes_its_answerer_from_the_gate(self):
         """The exemption is only sound while the route cannot be told who is
