@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import type { EntityRead, SectionRead } from '@/lib/api'
 import { SOURCE } from '@/lib/palette'
 import { labAPI } from '@/lib/api'
+import { useRuns } from '@/lib/role'
 import { PaneHeader } from './ui'
 
 /**
@@ -227,6 +228,7 @@ export function SectionReader({
         {entity && (
           <EntityCard
             entity={entity}
+            campaign={campaign}
             onBack={() => setEntity(null)}
             onRead={(sectionId) => {
               setEntity(null)
@@ -551,23 +553,42 @@ function Split({
  * useful half: a name on its own is a dictionary entry, and the sections are
  * what let a DM follow a thread through the book and their own material at
  * once.
+ *
+ * `◇ INVENTED` IS THE DM'S NOTE TO THEMSELVES, per `reader.py`, and this
+ * popout is opened by clicking a NAME in a section -- reachable from `/lab`,
+ * which a player reaches too, token in hand, through the same `Door`. Nothing
+ * in the payload stops it: `named_by_book` IS sent to a player, right beside
+ * the deliberate `null AS invented`, so a card built only from what it
+ * received would tell a player "no section of the book says this name" --
+ * the DM's own note, verbatim, about the one figure a player can least
+ * afford to doubt. The gate is `runs === true`, never `!== false`: `role.ts`
+ * documents `null` as "not known yet", so the in-flight state fails closed
+ * and a player never sees the mark blink in and out. No campaign selected
+ * (`canon only`, in the lab's own words) means there is no table to ask, so
+ * that fails closed too -- `useRuns` is handed `''` and never resolves.
  */
 function EntityCard({
   entity,
+  campaign,
   onBack,
   onRead,
 }: {
   entity: EntityRead
+  campaign: string | null
   onBack: () => void
   onRead: (sectionId: string) => void
 }) {
+  const runs = useRuns(campaign ?? '')
   const yours = entity.plane === 'campaign'
   // THE ONE THING A DM MUST BE ABLE TO TELL. A canon entity that no section
   // names reads exactly like one the book prints, and the card used to assert
   // "The book." over both. 154 of them are kept on purpose -- the extractor
   // title-cased common nouns and described things the book never named -- so
-  // the card says which it is rather than the graph quietly deciding.
-  const unnamed = !yours && !entity.named_by_book
+  // the card says which it is rather than the graph quietly deciding. NEVER
+  // to a player, which is the `runs === true` clause doing the same job it
+  // does on `EntityProfile.tsx` and `Portraits.tsx`: one gate, so the mark
+  // above and the paragraph below cannot disagree about who is looking.
+  const unnamed = !yours && !entity.named_by_book && runs === true
   return (
     <div className="mb-5 rounded-md border border-line bg-surface/60 p-4">
       <div className="mb-2 flex items-baseline justify-between gap-4">
