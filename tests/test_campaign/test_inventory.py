@@ -175,13 +175,20 @@ class TestClosingWithoutADate:
 
 class TestPlayerVisibleHistory:
     """`provenance_player` is `provenance`'s player-safe twin -- see the
-    ruling on `PROVENANCE_PLAYER`."""
+    ruling on `PROVENANCE_PLAYER`.
+
+    THE ITEM IS REVEALED IN THE HOLDER TESTS BELOW ON PURPOSE. There are two
+    gates now, and a holder test run against an item the table has no claim
+    on would return `[]` whatever the holder gate did -- passing for the
+    wrong reason, and going green the day the holder gate was deleted.
+    """
 
     def _reveal(self, graph, entity_id):
         graph.run("MATCH (c:Campaign {slug:$s}), (e:Entity {id:$e}) "
                   "MERGE (c)-[:REVEALED]->(e)", {"s": SLUG, "e": entity_id}).consume()
 
     def test_an_unrevealed_holder_is_withheld(self, graph):
+        self._reveal(graph, SWORD)
         _give(graph, ISMARK, at="1")
         _give(graph, IREENA, at="4")
         found = graph.execute_read(lambda tx: inventory.provenance_player(
@@ -189,12 +196,32 @@ class TestPlayerVisibleHistory:
         assert found == []
 
     def test_a_revealed_holder_survives(self, graph):
+        self._reveal(graph, SWORD)
         self._reveal(graph, ISMARK)
         _give(graph, ISMARK, at="1")
         _give(graph, IREENA, at="4")
         found = graph.execute_read(lambda tx: inventory.provenance_player(
             tx, slug=SLUG, item=SWORD))
         assert [f["holder"] for f in found] == ["Ismark"]
+
+    def test_an_item_the_table_has_no_claim_on_has_no_history(self, graph):
+        """The item gate, with the holder gate deliberately satisfied: Ismark
+        is revealed, so only the item's own absence from this table's reach
+        can be what empties this."""
+        self._reveal(graph, ISMARK)
+        _give(graph, ISMARK, at="1")
+        found = graph.execute_read(lambda tx: inventory.provenance_player(
+            tx, slug=SLUG, item=SWORD))
+        assert found == []
+
+    def test_a_closed_party_holding_still_opens_the_item(self, graph):
+        """"We had it once" is the question provenance exists to answer."""
+        self._reveal(graph, ISMARK)
+        _give(graph, inventory.party_id(SLUG), at="1")
+        _give(graph, ISMARK, at="4")
+        found = graph.execute_read(lambda tx: inventory.provenance_player(
+            tx, slug=SLUG, item=SWORD))
+        assert [f["holder"] for f in found] == ["The party", "Ismark"]
 
     def test_the_party_needs_no_reveal(self, graph):
         """The party is never itself a secret."""

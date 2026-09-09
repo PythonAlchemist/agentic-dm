@@ -25,6 +25,12 @@ vi.mock('@/lib/api', async (orig) => {
     tableAPI: {
       ...real.tableAPI,
       log: async () => ({ log: nights }),
+      // MOCKED SO THE REAL `Shell` DOES NOT REACH THE NETWORK. This file
+      // mounts the page whole, `Shell` included, and `Shell` asks `whoami`
+      // for the nav. Unmocked that is a live fetch which rejects after the
+      // jsdom environment is torn down, and vitest reports the rejection as
+      // an unhandled error and exits 1 -- intermittently, on timing alone.
+      whoami: async () => ({ identified: true, role: 'player', reader: 'kira' }),
     },
   }
 })

@@ -8,7 +8,7 @@
  * DM's nav is asserted in full and in order, hrefs included: a nav is a
  * promise about which door opens where.
  */
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Whoami } from '@/lib/api'
@@ -17,7 +17,14 @@ let seat: Whoami = { identified: true, role: 'player', reader: 'kira' }
 
 vi.mock('@/lib/api', () => ({
   auth: { load: () => {}, onRefused: () => {} },
-  tableAPI: { whoami: async () => seat },
+  // `ask` IS THE OVERLAY'S, and it is never reached: `WhatWeKnow` only calls
+  // it once a question has been submitted, and the tests below stop at the
+  // box appearing. It is mocked so that a future test which does submit one
+  // fails on its assertion rather than on an undefined function.
+  tableAPI: {
+    whoami: async () => seat,
+    ask: async () => ({ passages: [], anchors: [], why: '' }),
+  },
 }))
 
 import { Shell } from '@/components/product/Shell'
@@ -103,5 +110,47 @@ describe('the DM nav', () => {
     for (const playerOnly of ['Tonight', 'Cast', 'Journal', 'Maps']) {
       expect(screen.queryByText(playerOnly)).toBeNull()
     }
+  })
+})
+
+// FINDING 5 (whole-branch review): `AskOverlay` was tested in isolation, with
+// `WhatWeKnow` mocked out, and `Shell.test.tsx` was extended only for the Maps
+// tab -- so deleting the one line in `Shell` that mounts the overlay left all
+// 145 frontend tests green. That line IS the task: "a gesture, not a place"
+// means the box is reachable from every screen this frame wraps, which is a
+// claim about `Shell`, not about `AskOverlay`.
+describe('the ask box, as a gesture over every room', () => {
+  beforeEach(() => {
+    seat = { identified: true, role: 'player', reader: 'kira' }
+  })
+
+  it('opens over whatever room is on screen when the gesture is made', async () => {
+    render(<Shell campaign="p13-home" section="tonight"><div /></Shell>)
+    await waitFor(() => expect(screen.getByText('Tonight')).toBeTruthy())
+    // Not mounted until asked for -- the frame carries the listener, not a panel.
+    expect(screen.queryByPlaceholderText(/burgomaster/)).toBeNull()
+
+    fireEvent.keyDown(window, { key: 'k', metaKey: true })
+
+    // The real `WhatWeKnow`, not a stand-in: the point of the assertion is
+    // that `Shell` reaches the actual box.
+    expect(screen.getByPlaceholderText(/burgomaster/)).toBeTruthy()
+    expect(screen.getByText(/quoted, not generated/i)).toBeTruthy()
+  })
+
+  it('gives a DM the same gesture', async () => {
+    seat = { identified: true, role: 'dm', reader: 'chris' }
+    render(<Shell campaign="p13-home" section="prep"><div /></Shell>)
+    await waitFor(() => expect(screen.getByText('Prep')).toBeTruthy())
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    expect(screen.getByPlaceholderText(/burgomaster/)).toBeTruthy()
+  })
+
+  it('mounts nothing without a campaign, because there is nothing to ask about', () => {
+    // `/lab` and the campaign list sit in this frame with no slug; an ask box
+    // there would have no table whose memory to search.
+    render(<Shell section="prep"><div /></Shell>)
+    fireEvent.keyDown(window, { key: 'k', metaKey: true })
+    expect(screen.queryByPlaceholderText(/burgomaster/)).toBeNull()
   })
 })

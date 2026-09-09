@@ -2,11 +2,15 @@
 /**
  * What the table is carrying, and who is at it.
  */
-import { afterAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 
+// ONE SEAT IS EMAIL-SHAPED AND ONE IS NOT, because both are real: an
+// account-seated player's `reader` IS their email (`auth.identify` falls
+// through to `identity.who_holds`), while an env-key deployment seats a bare
+// name. The roster has to be right for both.
 const seats = [
-  { reader: 'kira', role: 'player' },
+  { reader: 'kira@example.com', role: 'player' },
   { reader: 'chris', role: 'dm' },
 ]
 // `holder_id` MATCHES `tableAPI.partyId` -- a non-DM's `/inventory` is always
@@ -40,9 +44,27 @@ import { tableAPI } from '@/lib/api'
 import PartyPage from '@/app/c/[campaign]/party/page'
 
 describe('the Party room, for a player', () => {
+  // `tableAPI.drop` IS ONE `vi.fn` FOR THE WHOLE FILE, so a
+  // `not.toHaveBeenCalled()` in a later test would be reading the
+  // click a previous one made rather than its own.
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
   it('shows who is at the table', async () => {
     render(<PartyPage />)
     await waitFor(() => expect(screen.getByText('kira')).toBeTruthy())
+    expect(screen.getByText('chris')).toBeTruthy()
+  })
+
+  // FINDING 2 (whole-branch review): this room made every teammate's email
+  // address visible to every player. Until it existed, `seat.reader` rendered
+  // in exactly one place -- the DM's own Setup tab.
+  it('names a seat without publishing the address behind it', async () => {
+    const { container } = render(<PartyPage />)
+    await waitFor(() => expect(screen.getByText('kira')).toBeTruthy())
+    expect(container.textContent).not.toContain('@')
+    expect(container.textContent).not.toContain('example.com')
   })
 
   it('shows no hit points, because no character data exists', async () => {
@@ -65,13 +87,35 @@ describe('the Party room, for a player', () => {
     expect(screen.queryByRole('button', { name: 'give' })).toBeNull()
   })
 
-  it("drop is this room's only move, and calls tableAPI.drop with the item and its holder", async () => {
+  // FINDING 3 (whole-branch review): drop used to fire on one click. From
+  // this chair it is irreversible -- the row leaves `PARTY_LEDGER`, and
+  // `_may_move` then 403s the give-back -- so the click that does it has to
+  // be the second one.
+  it('does not drop on the first click', async () => {
     render(<PartyPage />)
     await waitFor(() => expect(screen.getByText('wheel-lock key')).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: 'drop' }))
+    expect(tableAPI.drop).not.toHaveBeenCalled()
+    expect(screen.getByText(/drop wheel-lock key\?/)).toBeTruthy()
+  })
+
+  it("drop is this room's only move, and confirming calls tableAPI.drop with the item and its holder", async () => {
+    render(<PartyPage />)
+    await waitFor(() => expect(screen.getByText('wheel-lock key')).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'drop' }))
+    fireEvent.click(screen.getByRole('button', { name: 'yes' }))
     await waitFor(() =>
       expect(tableAPI.drop).toHaveBeenCalledWith('p13-home', 'i1', 'hb:p13-home:the-party'),
     )
+  })
+
+  it('cancelling puts the row back without dropping anything', async () => {
+    render(<PartyPage />)
+    await waitFor(() => expect(screen.getByText('wheel-lock key')).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'drop' }))
+    fireEvent.click(screen.getByRole('button', { name: 'cancel' }))
+    expect(tableAPI.drop).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'drop' })).toBeTruthy()
   })
 })
 

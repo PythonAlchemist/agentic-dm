@@ -142,8 +142,8 @@ describe('Tonight', () => {
     logRows = [
       night({
         learned: [
-          { id: 'hb:p:scene-3', name: 'The old bonewright', kind: 'scene' },
-          { id: 'e-ireena', name: 'Ireena', kind: 'who' },
+          { id: 'hb:p:scene-3', name: 'The old bonewright', kind: 'scene', plane: 'campaign' },
+          { id: 'e-ireena', name: 'Ireena', kind: 'who', plane: 'canon' },
         ],
       }),
     ]

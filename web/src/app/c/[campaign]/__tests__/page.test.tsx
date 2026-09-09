@@ -11,7 +11,7 @@
  * are refused to a player, and firing them anyway spent every player's first
  * load on two 403s printed to the console.
  */
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Whoami } from '@/lib/api'
@@ -86,9 +86,14 @@ describe('a player at the table', () => {
     expect(screen.getAllByText(/Thursday Sep 11/).length).toBe(1)
   })
 
-  it('keeps the ask box -- the only way to question the table’s shared memory', async () => {
+  it('keeps the ask box -- as a gesture now, not a panel on this page', async () => {
+    // FINDING 4 (whole-branch review): this used to render inline here AND
+    // over the page from `Shell`, so Tonight carried two independent copies.
+    // The room keeps the box; it no longer keeps a second one.
     render(<CampaignHome />)
     await screen.findByRole('heading', { name: 'Tonight' })
+    expect(screen.queryByPlaceholderText(/burgomaster/)).toBeNull()
+    fireEvent.keyDown(window, { key: 'k', metaKey: true })
     expect(screen.getByPlaceholderText(/burgomaster/)).toBeTruthy()
     // Retrieval only, and no way to propose an evening: that is the DM's.
     expect(screen.queryByPlaceholderText('another evening')).toBeNull()

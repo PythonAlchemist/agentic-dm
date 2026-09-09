@@ -193,14 +193,34 @@ def provenance(tx, *, slug: str, item: str) -> list[dict]:
     return [dict(r) for r in tx.run(PROVENANCE, {"slug": slug, "item": item})]
 
 
-#: THE SAME BOUNDARY `read_inventory` DRAWS FOR "NOW", DRAWN HERE FOR
-#: "BEFORE". A holder appears in a player's history only if it is the party
-#: -- unconditionally, since the party is never itself a secret -- or the
-#: table has been told it exists via `REVEALED`. An NPC who held this before
-#: the party did and was never revealed is withheld from the history exactly
-#: as their current custody would be withheld from the plain ledger; without
-#: this, "before this" would announce Strahd's inventory to a party that has
-#: never met him.
+#: TWO GATES, BECAUSE AN ITEM'S HISTORY HAS TWO SECRETS: which item has a
+#: history at all, and whose hands are named in it. Both are checked here, and
+#: for a while only the second one was.
+#:
+#: THE ITEM GATE. A player is told a history only for an item their table has
+#: some claim on: one the party holds or has ever held (an open OR a closed
+#: `HOLDS` edge from the party -- "we had it once" is exactly the case
+#: provenance exists to answer), or one the table has been shown via
+#: `REVEALED`. Without this clause the query accepted ANY `$item` and filtered
+#: only the holders, so a seated player could name an item the party has never
+#: seen -- `SEARCH_PLAYER` returns `e.id` for every revealed entity and every
+#: entity in a `reference = true` book, so the ids are obtainable -- and learn
+#: that a revealed NPC has been carrying it since session 2. Narrower than
+#: handing over the whole ledger, and the same class of leak.
+#:
+#: THE HOLDER GATE. A holder appears only if it is the party --
+#: unconditionally, since the party is never itself a secret -- or the table
+#: has been told it exists via `REVEALED`. An NPC who held this before the
+#: party did and was never revealed is withheld, so "before this" cannot
+#: announce Strahd's custody to a party that has never met him.
+#:
+#: NOT "THE SAME BOUNDARY `read_inventory` DRAWS", WHICH IS WHAT THIS COMMENT
+#: USED TO CLAIM. `read_inventory`'s player branch returns `party_ledger` --
+#: rows the party holds NOW, and nothing else. This one deliberately reaches
+#: further: a closed party holding, and a revealed item, both have histories a
+#: player may read, and neither appears in that ledger. The two answers are
+#: related but not equal, and asserting they were equal is what stopped the
+#: missing item gate from being noticed.
 #:
 #: A KNOWN OVER-CUT, RECORDED RATHER THAN FIXED: a PC of this campaign that
 #: was never `REVEALED` is withheld here too, treated like any other
@@ -211,10 +231,16 @@ def provenance(tx, *, slug: str, item: str) -> list[dict]:
 #: over-withheld yet; the next reader who adds one should decide on purpose
 #: whether a table's own characters need a grant to appear in their own
 #: item's history, rather than inheriting this query's narrower answer by
-#: accident.
+#: accident. The same reader should note that the item gate above has a PC
+#: shaped hole of its own: an item only ever held by this table's PCs is not
+#: "party held", so it would fall outside both clauses.
 PROVENANCE_PLAYER = """
-MATCH (c:Campaign {slug:$slug}),
-      (holder:Entity)-[h:HOLDS {campaign:$slug}]->(:Entity {id:$item})
+MATCH (c:Campaign {slug:$slug}), (item:Entity {id:$item})
+WHERE (c)-[:REVEALED]->(item)
+   OR EXISTS {
+     MATCH (:Entity {id:$party})-[:HOLDS {campaign:$slug}]->(item)
+   }
+MATCH (holder:Entity)-[h:HOLDS {campaign:$slug}]->(item)
 WHERE holder.id = $party OR (c)-[:REVEALED]->(holder)
 RETURN holder.id AS holder_id, holder.name AS holder,
        h.since_session AS since_session, h.until_session AS until_session
@@ -225,8 +251,11 @@ ORDER BY h.since_session, holder.name
 def provenance_player(tx, *, slug: str, item: str) -> list[dict]:
     """Every hand this item passed through that a player may be told about.
 
-    See `PROVENANCE_PLAYER` above for the boundary. This is `provenance`'s
-    player-safe twin, the way `party_ledger` is `ledger`'s."""
+    Empty unless the table has a claim on the item itself -- the party holds
+    or once held it, or it has been revealed -- and then only the holders the
+    table may be told about. See `PROVENANCE_PLAYER` above for both gates.
+    This is `provenance`'s player-safe twin, the way `party_ledger` is
+    `ledger`'s."""
     return [dict(r) for r in tx.run(PROVENANCE_PLAYER,
                                     {"slug": slug, "item": item,
                                      "party": party_id(slug)})]

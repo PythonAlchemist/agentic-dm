@@ -283,6 +283,68 @@ class TestAnItemsHistoryIsGatedTooNotJustItsCurrentHolder:
         assert {f["holder"] for f in found} == {"Strahd von Zarovich", "The party"}
 
 
+class TestAnItemTheTableHasNoClaimOnHasNoHistoryToRead:
+    """The second half of the same gate, and the half that was missing.
+
+    Filtering the HOLDERS still let any `$item` through, so a seated player
+    who could name an id -- and `SEARCH_PLAYER` hands out `e.id` for every
+    revealed entity and every entity in a rulebook -- could ask after an
+    item the party has never seen and be told which revealed NPC has been
+    carrying it since session 2.
+    """
+
+    def _give(self, holder, at):
+        return _as(DM_TOKEN).post("/api/table/inventory/give", json={
+            "campaign": SLUG, "item": TOME, "holder": holder, "at_session": at})
+
+    def _provenance(self, token):
+        return _as(token).get("/api/table/inventory/provenance", params={
+            "campaign": SLUG, "item": TOME}).json()["held_by"]
+
+    def test_a_player_probing_an_item_the_party_never_held_learns_nothing(self, table):
+        """The holder is REVEALED, so the holder gate alone would pass this
+        row straight through -- it is the item gate that refuses it."""
+        self._give(STRAHD, "2")
+        _as(DM_TOKEN).post("/api/table/reveal",
+                           json={"campaign": SLUG, "target": STRAHD})
+        assert self._provenance(PLAYER_TOKEN) == []
+
+    def test_not_even_the_name_of_the_holder_is_in_the_response(self, table):
+        """A refusal that names what it is refusing has refused nothing."""
+        self._give(STRAHD, "2")
+        _as(DM_TOKEN).post("/api/table/reveal",
+                           json={"campaign": SLUG, "target": STRAHD})
+        got = _as(PLAYER_TOKEN).get("/api/table/inventory/provenance", params={
+            "campaign": SLUG, "item": TOME})
+        assert "Strahd" not in got.text
+
+    def test_the_dm_reads_the_full_history_of_that_same_item(self, table):
+        """The gate is the player's, not the route's."""
+        self._give(STRAHD, "2")
+        assert [f["holder"] for f in self._provenance(DM_TOKEN)] == [
+            "Strahd von Zarovich"]
+
+    def test_an_item_the_party_once_held_still_has_a_readable_history(self, table):
+        """"We had it once" is the case provenance exists to answer, so a
+        CLOSED party holding opens the item, not just an open one."""
+        self._give(inventory.party_id(SLUG), "1")
+        self._give(STRAHD, "2")
+        _as(DM_TOKEN).post("/api/table/reveal",
+                           json={"campaign": SLUG, "target": STRAHD})
+        assert {f["holder"] for f in self._provenance(PLAYER_TOKEN)} == {
+            "The party", "Strahd von Zarovich"}
+
+    def test_a_revealed_item_opens_its_own_history(self, table):
+        """The other branch of the item gate: the table has been shown the
+        thing itself, so what it knows about its hands is not a leak."""
+        self._give(STRAHD, "2")
+        for target in (STRAHD, TOME):
+            _as(DM_TOKEN).post("/api/table/reveal",
+                               json={"campaign": SLUG, "target": target})
+        assert [f["holder"] for f in self._provenance(PLAYER_TOKEN)] == [
+            "Strahd von Zarovich"]
+
+
 class TestWhatWeKnow:
     """The players' shared memory, which is the thing six people actually lose
     between sessions."""

@@ -7,7 +7,6 @@ import { useParams } from 'next/navigation'
 import { Shell } from '@/components/product/Shell'
 import { Sittings } from '@/components/product/Sittings'
 import { Tonight } from '@/components/product/Tonight'
-import { WhatWeKnow } from '@/components/product/WhatWeKnow'
 import {
   labAPI,
   tableAPI,
@@ -31,13 +30,20 @@ import { CHROME, SOURCE, SOURCE_EDGE, SOURCE_GLYPH } from '@/lib/palette'
  * the same 403-on-load mistake the effect below already guards against for
  * `labAPI`. See `Tonight`'s own docstring for why it is shaped the way it is.
  *
- * `Sittings` AND `WhatWeKnow` STILL RUN FOR A PLAYER. Both predate this room
- * and neither is reimplemented: `Sittings` carries the RSVP buttons only an
- * identified player can press, and `WhatWeKnow` is the `/ask` box -- retrieval
- * over what the table has actually been shown, no model in the loop, so the
- * no-generative-controls rule does not touch it. Taking either away from a
- * player would delete their only way to answer a proposed evening and their
- * only way to ask the table's shared memory a question.
+ * `Sittings` STILL RUNS FOR A PLAYER. It predates this room and is not
+ * reimplemented: it carries the RSVP buttons only an identified player can
+ * press, and taking it away would delete their only way to answer a proposed
+ * evening.
+ *
+ * THE ASK BOX IS NOT ON THIS PAGE AT ALL ANY MORE, FOR EITHER CHAIR. It used
+ * to render inline here -- once in the player branch, once in the DM's rail --
+ * and then `AskOverlay` mounted a second, independent copy over every screen
+ * from `Shell`. Two boxes with two query states, one of them behind the other,
+ * on the one page where both existed. `WhatWeKnow` is still exactly the
+ * retrieval-only box a player must keep (no model in the loop, so the
+ * no-generative-controls rule does not touch it); it is now reached by
+ * `Cmd/Ctrl-K` from wherever you are, which is the whole point of spec §5's
+ * "a gesture, not a place", and it is mounted once.
  *
  * `Sittings` NOW RENDERS INSIDE `Tonight`, WHICH IS WHY IT IS NOT HERE TWICE.
  * It used to sit below the room while the room drew its own read-only list of
@@ -77,19 +83,7 @@ export default function CampaignHome() {
 
   return (
     <Shell campaign={campaign} section={runs ? 'prep' : 'tonight'}>
-      {plays && (
-        <>
-          <Tonight campaign={campaign} who={who} />
-          {/* THE ASK BOX, and for a player it is the other part of the page
-              that answers back -- the RSVP buttons are inside `Tonight`, with
-              the evening they answer. The running order and the DM's own cast
-              are refused to a player outright, so those panels do not exist
-              here at all. */}
-          <div className="mx-auto max-w-3xl px-6 pb-12">
-            <WhatWeKnow campaign={campaign} />
-          </div>
-        </>
-      )}
+      {plays && <Tonight campaign={campaign} who={who} />}
 
       {runs && (
       <div className="mx-auto grid max-w-5xl gap-8 px-6 py-12 md:grid-cols-[1fr_18rem]">
@@ -167,10 +161,6 @@ export default function CampaignHome() {
 
           <div className="mt-8">
             <Sittings campaign={campaign} who={who} />
-          </div>
-
-          <div className="mt-8">
-            <WhatWeKnow campaign={campaign} />
           </div>
         </aside>
       </div>

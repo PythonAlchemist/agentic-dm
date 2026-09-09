@@ -16,6 +16,28 @@ import { SOURCE, SOURCE_GLYPH, SOURCE_WORD } from '@/lib/palette'
  * person playing". A payload should never carry it here; if one ever does,
  * this renders nothing rather than becoming the leak.
  *
+ * WHERE IT GOES, AND THE ONE RULE THAT DECIDES THE GUARD AROUND IT. Four call
+ * sites render this component with two different guard idioms, each citing the
+ * other family as its precedent, so the rule is written here once rather than
+ * argued a fifth time:
+ *
+ *   AN ENTITY ROW NAMES ALL THREE SOURCES. A card, a cast member, a learned
+ *   row -- the reader's question is "where does this come from", and "the
+ *   book" is as much of an answer as "your DM". So the guard is on the field
+ *   being present at all:
+ *     {plane && <SourceMark source={plane === 'campaign' ? 'yours' : 'book'} />}
+ *   -- `cast/page.tsx` and `log/page.tsx`.
+ *
+ *   AN ITEM ROW MARKS ONLY WHAT THE DM WROTE. A haul is a list of things, and
+ *   the reader's question is "which of these did our DM make up" -- marking
+ *   every rope and ration "book" is a column of noise saying nothing, and a
+ *   hue earns its place by distinguishing. So the guard is on the value:
+ *     {plane === 'campaign' && <SourceMark source="yours" />}
+ *   -- `party/page.tsx` and `Tonight.tsx`.
+ *
+ * Both are correct where they are. A fifth surface picks by what the row IS,
+ * not by whichever neighbour it copied.
+ *
  * THE RUNTIME CHECK IS AN ALLOW-LIST, NOT A DENY-LIST OF 'invented'. This is
  * the untyped boundary -- payload data, which `PlayerSource` cannot guard --
  * so the question it must answer is "is this one of the three a player may

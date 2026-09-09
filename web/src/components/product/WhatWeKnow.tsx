@@ -22,6 +22,14 @@ import { SOURCE, SOURCE_GLYPH, SOURCE_WORD } from '@/lib/palette'
  * AN EMPTY ANSWER SAYS WHY. "Nothing your table has been told about covers
  * that" is a different sentence from "no results", and it is the true one: the
  * book may well cover it.
+ *
+ * IT DOES NOT NAME ITSELF. `AskOverlay` -- its only mount, since reference
+ * became a gesture rather than a page -- puts "What we know" at the top of the
+ * panel with the retrieval promise under it, and this component printed the
+ * same heading again directly below. Two identical `<h2>`s, one of them
+ * invisible to `AskOverlay`'s own test because the child was mocked. Whoever
+ * mounts this box is responsible for saying what it is; the box itself starts
+ * at the question.
  */
 export function WhatWeKnow({ campaign }: { campaign: string }) {
   const [q, setQ] = useState('')
@@ -42,11 +50,7 @@ export function WhatWeKnow({ campaign }: { campaign: string }) {
 
   return (
     <section>
-      <h2 className="label text-ink-faint">
-        What we know
-      </h2>
-
-      <div className="mt-2 flex gap-2">
+      <div className="flex gap-2">
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}

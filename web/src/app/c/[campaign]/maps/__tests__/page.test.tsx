@@ -33,6 +33,15 @@ describe('the Maps room', () => {
     expect(link.getAttribute('href')).toBe('/c/p13-home/m/m1')
   })
 
+  it('does not say the room is empty before the fetch has answered', async () => {
+    // MINOR (whole-branch review): `maps` starts as `[]`, so with no `ready`
+    // flag the empty sentence rendered on every load and was then corrected
+    // -- telling a reader the one thing it exists to stop them believing.
+    render(<MapsPage />)
+    expect(screen.queryByText(/no maps yet/i)).toBeNull()
+    await waitFor(() => expect(screen.getByText(/Jolly Pelican/)).toBeTruthy())
+  })
+
   it('says so plainly when the table has been shown none', async () => {
     vi.resetModules()
     vi.doMock('@/lib/api', () => ({ tableAPI: { maps: async () => ({ maps: [] }) } }))

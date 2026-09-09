@@ -54,9 +54,10 @@ import { SourceMark } from '@/components/product/SourceMark'
  * `nights[0]` gets to claim an order, because `player.log` really is
  * `ORDER BY number DESC`.
  *
- * THE ASK BOX STILL LIVES NEXT TO THIS ROOM. `WhatWeKnow` is the retrieval-only
- * `/ask` box, already shipped and already correct, and it is not duplicated
- * here.
+ * THE ASK BOX IS A KEYSTROKE AWAY, NOT A PANEL BELOW. `WhatWeKnow` is the
+ * retrieval-only `/ask` box, already shipped and already correct; `Shell`
+ * mounts it once behind `Cmd/Ctrl-K` for every room, so it is not duplicated
+ * here and no longer sits under this one either.
  */
 export function Tonight({ campaign, who }: { campaign: string; who: Whoami | null }) {
   const [sessions, setSessions] = useState<SessionRow[]>([])

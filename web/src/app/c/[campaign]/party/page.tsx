@@ -278,11 +278,32 @@ function DmParty({ campaign }: { campaign: string }) {
  *
  * SIZED FOR N, NOT FOUR. The roster and the haul are plain lists with no
  * fixed row count; a table of one and a table of nine render the same markup.
+ *
+ * THE ROSTER NAMES PEOPLE, IT DOES NOT PUBLISH THEIR EMAIL. `seat.reader` is
+ * whatever `auth.identify` resolved, and for an account-seated player that
+ * falls through to `identity.who_holds` -- "the email behind this token
+ * fingerprint". Until this room existed it rendered in exactly one place, the
+ * DM's own Setup tab; here it would show every teammate's address to every
+ * player, which is a thing a roster does not need to do to be a roster.
+ * `atTable` below prints the local part. The precedent is one component away:
+ * `Sittings` says "3 of 5" rather than naming who answered.
+ *
+ * DROP ASKS TWICE, BECAUSE THE GRAPH CANNOT ASK AGAIN. From this chair the
+ * click is irreversible: `DROP` stamps `until_session = ''`, `PARTY_LEDGER`
+ * filters `until_session IS NULL` so the row leaves the only inventory read a
+ * player has, and `party_holds` then goes false while `pc_holds` was never
+ * true -- so handing it back falls to `guard` and 403s. The item is gone until
+ * the DM re-gives it, with an undated close in its history. Round 2 suppressed
+ * `give` for the smaller sin of stamping over one `since_session`; the same
+ * reasoning refuses to let one unconfirmed click close the holding outright.
+ * A confirm, not a disabled control: dropping a thing is a real move a table
+ * makes, and this room has no other.
  */
 function TableParty({ campaign }: { campaign: string }) {
   const [seats, setSeats] = useState<Seat[]>([])
   const [held, setHeld] = useState<Held[]>([])
   const [giving, setGiving] = useState<Held | null>(null)
+  const [dropping, setDropping] = useState<Held | null>(null)
   const [failed, setFailed] = useState('')
 
   const load = useCallback(() => {
@@ -312,7 +333,10 @@ function TableParty({ campaign }: { campaign: string }) {
   const drop = (one: Held) => {
     tableAPI
       .drop(campaign, one.item_id, one.holder_id ?? tableAPI.partyId(campaign))
-      .then(load)
+      .then(() => {
+        setDropping(null)
+        load()
+      })
       .catch((error) => setFailed(String(error).replace(/^Error:\s*/, '')))
   }
 
@@ -331,7 +355,9 @@ function TableParty({ campaign }: { campaign: string }) {
                 key={seat.reader}
                 className={`flex h-9 items-center gap-3 rounded-md px-2 ${CHROME.row}`}
               >
-                <span className="text-ui text-ink">{seat.reader}</span>
+                {/* THE LOCAL PART, NOT THE WHOLE ADDRESS -- see `atTable`
+                    below. */}
+                <span className="text-ui text-ink">{atTable(seat.reader)}</span>
                 <span className="label text-ink-faint">{seat.role}</span>
               </li>
             ))}
@@ -378,12 +404,37 @@ function TableParty({ campaign }: { campaign: string }) {
                       give
                     </button>
                   )}
-                  <button
-                    onClick={() => drop(one)}
-                    className="text-label text-ink-faint hover:text-ink-dim"
-                  >
-                    drop
-                  </button>
+                  {/* ASKED FOR TWICE, BECAUSE IT CANNOT BE ASKED FOR AGAIN
+                      -- see the docstring above. The confirm replaces the
+                      button in the row it belongs to, so there is never a
+                      question about which item is about to go. */}
+                  {dropping?.item_id === one.item_id ? (
+                    <span className="flex shrink-0 items-baseline gap-2">
+                      <span className="text-label text-ink-dim">
+                        drop {one.name}?
+                      </span>
+                      <button
+                        onClick={() => drop(one)}
+                        className="text-label text-ink-dim hover:text-ink"
+                      >
+                        yes
+                      </button>
+                      <span className="text-label text-ink-faint">&middot;</span>
+                      <button
+                        onClick={() => setDropping(null)}
+                        className="text-label text-ink-faint hover:text-ink-dim"
+                      >
+                        cancel
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      onClick={() => setDropping(one)}
+                      className="text-label text-ink-faint hover:text-ink-dim"
+                    >
+                      drop
+                    </button>
+                  )}
                 </span>
               </li>
             ))}
@@ -505,4 +556,24 @@ function Picker({
       </ul>
     </div>
   )
+}
+
+/** The name to put on a chair.
+ *
+ *  THE LOCAL PART, AND THE WHOLE STRING WHEN THERE IS NO `@`. A seat's
+ *  `reader` is whatever identified the token: on an env-key deployment that is
+ *  a name somebody chose (`alice`), and on an account deployment it is an
+ *  email address, because `auth.identify` falls through to
+ *  `identity.who_holds`. A roster needs to tell six people apart, which the
+ *  part before the `@` does; the domain after it is contact information they
+ *  did not publish to each other by sitting down. Truncating rather than
+ *  hashing keeps the row readable -- "kira" is who they are at this table.
+ *
+ *  NOT A FIX FOR `/seats` ITSELF, which still hands the full address to
+ *  anybody who asks; that hole is `list_seats` taking no `Request` at all, and
+ *  it is filed rather than patched here. This only stops the screen from
+ *  printing what it was handed. */
+function atTable(reader: string): string {
+  const at = reader.indexOf('@')
+  return at === -1 ? reader : reader.slice(0, at)
 }

@@ -903,12 +903,18 @@ def read_provenance(http: Request, campaign: str, item: str) -> dict:
     """Every hand this item has passed through. The reason time is a property
     rather than a second graph.
 
-    GATED LIKE THE LEDGER FOUR LINES UP, AND UNTIL NOW IT WAS NOT. This route
-    took no `Request` at all, so it could not even ask who was calling --
-    every reader, seated player included, got the unfiltered history back,
-    NPCs and all. `provenance_player` draws the same "the party, or something
-    the table has been told about" boundary `read_inventory` already draws
-    for the current holder; this is that boundary applied to the ones before.
+    GATED, AND UNTIL RECENTLY IT WAS NOT. This route took no `Request` at
+    all, so it could not even ask who was calling -- every reader, seated
+    player included, got the unfiltered history back, NPCs and all.
+
+    A PLAYER IS GATED ON BOTH ENDS, NOT JUST ON THE HOLDERS. The first fix
+    filtered the hands and let any `$item` through, which meant a seated
+    player naming an id from `SEARCH_PLAYER` could learn that a revealed NPC
+    had been carrying something the party has never seen. `provenance_player`
+    now answers at all only for an item this table has a claim on -- one the
+    party holds or once held, or one that has been revealed -- and then names
+    only the holders the table may be told about. Both gates live in
+    `PROVENANCE_PLAYER`, whose comment is the place they are argued.
     """
     with read_only_session() as session:
         as_dm = player.audience(

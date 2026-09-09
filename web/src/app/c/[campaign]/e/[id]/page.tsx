@@ -6,6 +6,7 @@ import { useParams, useRouter } from 'next/navigation'
 import { Shell } from '@/components/product/Shell'
 import { EntityProfile } from '@/components/product/EntityProfile'
 import { labAPI, type EntityRead } from '@/lib/api'
+import { useRuns } from '@/lib/role'
 
 /**
  * One entity, at its own address.
@@ -13,6 +14,15 @@ import { labAPI, type EntityRead } from '@/lib/api'
  * A URL IS THE POINT. This is the first thing in the product a DM can bookmark,
  * send to a player, or reopen tomorrow -- the app had exactly one route and
  * kept everything in React state, so none of that was possible.
+ *
+ * THE SHELL SECTION FOLLOWS THE SEAT, the same fix `m/[id]` took and for the
+ * same reason. `section="library"` was hardcoded -- a DM tab a player's nav
+ * does not contain -- so a player landing here saw nothing lit at all. That is
+ * not a rare landing: every Cast card and every learned row in the Journal
+ * points at this route, so it is a player's most common click. `runs === true`,
+ * never `!== false`: `useRuns` answers `null` while the seat resolves, and the
+ * in-flight moment has to land on the narrower, player-safe tab rather than
+ * flash the DM's and correct.
  */
 export default function EntityPage() {
   const params = useParams<{ campaign: string; id: string }>()
@@ -24,6 +34,8 @@ export default function EntityPage() {
   // product.
   const campaign = decodeURIComponent(params.campaign)
   const entityId = decodeURIComponent(params.id)
+
+  const runs = useRuns(campaign)
 
   const [entity, setEntity] = useState<EntityRead | null>(null)
   const [failed, setFailed] = useState('')
@@ -40,7 +52,7 @@ export default function EntityPage() {
   }, [entityId, campaign])
 
   return (
-    <Shell campaign={campaign} section="library">
+    <Shell campaign={campaign} section={runs === true ? 'library' : 'cast'}>
       {failed && (
         <p className="mx-auto max-w-3xl px-6 py-12 text-ui text-ink-dim">
           {failed.includes('404')

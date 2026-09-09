@@ -12,6 +12,7 @@ import { StoredBlock } from '@/components/product/StoredBlock'
 import { WriteBlock } from '@/components/product/WriteBlock'
 import { labAPI, type EntityRead, type GeneratedReply, type SectionRead } from '@/lib/api'
 import { EMPHASIS_MARK, readingBlocks, withEmphasis } from '@/lib/reading'
+import { useRuns } from '@/lib/role'
 import {
   SOURCE,
   SOURCE_EDGE,
@@ -41,6 +42,14 @@ import {
  *
  * AND IT IS SET TO BE READ, at 16px on a 42rem measure. It was 13px full-width
  * sans, which is how you set a log file.
+ *
+ * THE SHELL SECTION FOLLOWS THE SEAT, the same fix `m/[id]` took and for the
+ * same reason. `section="library"` was hardcoded -- a DM tab a player's nav
+ * does not contain -- so a player landing here saw nothing lit at all, and
+ * every scene row in the reshaped Journal lands exactly here. `log` is the
+ * player's own name for the room those links come from. `runs === true`, never
+ * `!== false`: `useRuns` answers `null` while the seat resolves, and the
+ * in-flight moment has to land on the narrower tab rather than flash the DM's.
  */
 export default function SectionPage() {
   const params = useParams<{ campaign: string; id: string }>()
@@ -52,6 +61,7 @@ export default function SectionPage() {
   // product.
   const campaign = decodeURIComponent(params.campaign)
   const sectionId = decodeURIComponent(params.id)
+  const runs = useRuns(campaign)
 
   const [section, setSection] = useState<SectionRead | null>(null)
   const [popout, setPopout] = useState<EntityRead | null>(null)
@@ -173,7 +183,7 @@ export default function SectionPage() {
   const yours = section?.plane === 'campaign'
 
   return (
-    <Shell campaign={campaign} section="library">
+    <Shell campaign={campaign} section={runs === true ? 'library' : 'log'}>
       {failed && (
         <p className="mx-auto max-w-3xl px-6 py-12 text-ui text-ink-dim">
           Could not open that section.
