@@ -694,3 +694,39 @@ class TestSittingsCountWithoutNaming:
         row = _as(DM_TOKEN).get(
             "/api/table/sittings", params={"campaign": SLUG}).json()["sittings"][0]
         assert row["who_said"]["no"] == ["ben"] and row["no"] == 1
+
+
+class TestPortraitsAreNotAnOracle:
+    def _portray(self):
+        with neo4j_session() as s:
+            s.run(
+                "MATCH (e:Entity {id:$e}) "
+                "MERGE (a:Asset {id:$a}) "
+                "ON CREATE SET a.origin = 'imagined', a.campaign = $slug, "
+                "  a.media_type = 'image/png', a.sha256 = 'pytestgatesha' "
+                "MERGE (e)-[r:PORTRAYED_BY]->(a) SET r.campaign = $slug",
+                {"e": STRAHD, "a": f"{PREFIX}:asset-1", "slug": SLUG},
+            ).consume()
+
+    def test_an_unrevealed_entitys_portraits_are_not_listed(self, table):
+        """The empty answer is identical to "nobody drew this", so the route
+        stops being an existence oracle for the DM's prep."""
+        self._portray()
+        got = _as(PLAYER_TOKEN).get("/api/table/portraits", params={
+            "entity_id": STRAHD, "campaign": SLUG})
+        assert got.status_code == 200
+        assert got.json()["portraits"] == []
+
+    def test_a_reveal_opens_the_gallery(self, table):
+        self._portray()
+        _as(DM_TOKEN).post("/api/table/reveal", json={
+            "campaign": SLUG, "target": STRAHD, "as_name": "the coachman"})
+        found = _as(PLAYER_TOKEN).get("/api/table/portraits", params={
+            "entity_id": STRAHD, "campaign": SLUG}).json()["portraits"]
+        assert [p["id"] for p in found] == [f"{PREFIX}:asset-1"]
+
+    def test_the_dm_sees_them_regardless(self, table):
+        self._portray()
+        found = _as(DM_TOKEN).get("/api/table/portraits", params={
+            "entity_id": STRAHD, "campaign": SLUG}).json()["portraits"]
+        assert len(found) == 1

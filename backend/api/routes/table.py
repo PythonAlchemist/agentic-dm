@@ -1285,14 +1285,24 @@ def read_asset(asset_id: str) -> FileResponse:
 
 
 @router.get("/portraits")
-def read_portraits(entity_id: str, campaign: str) -> dict:
-    """Every picture of this entity, each saying where it came from.
+def read_portraits(http: Request, entity_id: str, campaign: str) -> dict:
+    """Every picture of this entity that this reader may know exists.
 
     THE CAPTION TRAVELS WITH THE PICTURE. `assets.CAPTION` lives beside the
     property that decides it so the words a DM reads cannot drift from the
     origin they describe.
+
+    ANSWERED THROUGH `may_see`, because a portrait listing is two leaks in
+    one: the asset ids (which unlock `/asset/{id}`, whose 256-bit ids are
+    unguessable only while nothing hands them out) and the bare existence of
+    a portrait ("someone is imagining this entity"). An entity this reader
+    may not see returns the same empty list as an entity nobody has drawn,
+    so the route is an oracle for neither.
     """
     with read_only_session() as session:
+        if not player.may_see(session, slug=campaign, reader=_reader(http),
+                              target=entity_id):
+            return {"portraits": []}
         found = assets.portraits(session, entity=entity_id, campaign=campaign)
     return {"portraits": [
         {**p, "caption": assets.CAPTION.get(p["origin"], p["origin"])}
