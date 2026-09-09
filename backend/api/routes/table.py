@@ -850,15 +850,37 @@ class SittingRequest(BaseModel):
 
 
 @router.get("/sittings")
-def read_sittings(campaign: str) -> dict:
-    """Every proposed evening, with who said what -- and how many never said.
+def read_sittings(http: Request, campaign: str) -> dict:
+    """Every proposed evening: counts for everyone, names for the DM.
 
-    SILENCE COMES BACK AS ITS OWN NUMBER. "Two said no" and "two have not
-    answered" lead to opposite decisions, and a single availability count
-    collapses them.
+    THE COUNTS ARE THE PRODUCT; THE NAMES ARE PII. `p.reader` is a login
+    email for account-seated players, and the old payload shipped every
+    answerer's address to every browser at the table -- while `Sittings.tsx`
+    only ever rendered lengths. `mine` rides along so a player's buttons can
+    show their own answer without the payload naming anybody else's, and
+    silence still comes back as its own number.
     """
+    reader = _reader(http)
     with read_only_session() as session:
-        return {"sittings": scheduling.sittings(session, slug=campaign)}
+        as_dm = player.audience(
+            session, slug=campaign, reader=reader) == player.DM
+        rows = scheduling.sittings(session, slug=campaign)
+    shaped = []
+    for row in rows:
+        mine = next((a for a in ("yes", "no", "maybe")
+                     if reader and reader in row[a]), "")
+        one = {
+            "id": row["id"], "on": row["on"], "note": row["note"],
+            "yes": len(row["yes"]), "no": len(row["no"]),
+            "maybe": len(row["maybe"]),
+            "seated": row["seated"], "unanswered": row["unanswered"],
+            "mine": mine,
+        }
+        if as_dm:
+            one["who"] = {"yes": row["yes"], "no": row["no"],
+                          "maybe": row["maybe"]}
+        shaped.append(one)
+    return {"sittings": shaped}
 
 
 @router.post("/sitting")

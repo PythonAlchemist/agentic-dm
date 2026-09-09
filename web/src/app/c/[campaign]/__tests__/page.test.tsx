@@ -33,7 +33,7 @@ vi.mock('@/lib/api', async (orig) => {
       sittings: async () => ({
         sittings: [{
           id: 's1', on: 'Thursday Sep 11, 7pm', note: '',
-          yes: [], no: [], maybe: [], seated: 5, unanswered: 5,
+          yes: 0, no: 0, maybe: 0, mine: '', seated: 5, unanswered: 5,
         }],
       }),
       sessions: async () => ({ sessions: [] }),

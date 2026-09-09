@@ -99,7 +99,7 @@ export function Sittings({ campaign, who }: { campaign: string; who: Whoami | nu
             <div className="flex items-baseline gap-2">
               <span className="text-ui text-ink">{sitting.on}</span>
               <span className="text-label tabular-nums text-ink-faint">
-                {sitting.yes.length} of {sitting.seated}
+                {sitting.yes} of {sitting.seated}
               </span>
               {isDM && (
                 <button
@@ -133,9 +133,9 @@ export function Sittings({ campaign, who }: { campaign: string; who: Whoami | nu
                   <button
                     key={answer}
                     onClick={() => say(sitting.id, answer)}
-                    aria-pressed={sitting[answer].includes(who.reader)}
+                    aria-pressed={sitting.mine === answer}
                     className={`rounded-md px-1.5 py-0.5 text-label ${
-                      sitting[answer].includes(who.reader)
+                      sitting.mine === answer
                         ? CHROME.selected
                         : 'text-ink-faint hover:text-ink-dim'
                     }`}
@@ -164,9 +164,9 @@ function Bar({ sitting }: { sitting: Sitting }) {
   const width = (n: number) => `${(n / total) * 100}%`
   return (
     <div className="mt-1 flex h-1.5 w-full overflow-hidden rounded-md bg-surface">
-      <span style={{ width: width(sitting.yes.length) }} className="bg-chrome" />
-      <span style={{ width: width(sitting.maybe.length) }} className="bg-ink-dim" />
-      <span style={{ width: width(sitting.no.length) }} className="bg-overlay" />
+      <span style={{ width: width(sitting.yes) }} className="bg-chrome" />
+      <span style={{ width: width(sitting.maybe) }} className="bg-ink-dim" />
+      <span style={{ width: width(sitting.no) }} className="bg-overlay" />
     </div>
   )
 }

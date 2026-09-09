@@ -387,7 +387,7 @@ class TestScheduling:
         self._sitting()
         found = client.get("/api/table/sittings",
                            params={"campaign": SLUG}).json()["sittings"][0]
-        assert found["unanswered"] == 1 and found["no"] == []
+        assert found["unanswered"] == 1 and found["no"] == 0
 
     def test_an_unidentified_reader_cannot_answer_for_anybody(self, table):
         """The open deployment identifies nobody, and "everyone is free" is not

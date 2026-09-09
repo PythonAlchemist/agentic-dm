@@ -873,12 +873,16 @@ export interface Sitting {
   id: string
   on: string
   note: string
-  yes: string[]
-  no: string[]
-  maybe: string[]
+  yes: number
+  no: number
+  maybe: number
   seated: number
   /** Counted apart from `no`, always. Silence is not a refusal. */
   unanswered: number
+  /** This reader's own answer, or `''`. The payload never names anyone else's. */
+  mine: 'yes' | 'no' | 'maybe' | ''
+  /** DM payload only: who said what. Absent from a player's rows. */
+  who?: { yes: string[]; no: string[]; maybe: string[] }
 }
 
 export interface BookRow {

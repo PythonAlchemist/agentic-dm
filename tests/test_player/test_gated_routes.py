@@ -670,3 +670,27 @@ class TestTheTableRecordIsShapedForTheSeat:
         rows = _as(DM_TOKEN).get(
             "/api/table/sessions", params={"campaign": SLUG}).json()["sessions"]
         assert "planned" in rows[0] and "covered" in rows[0]
+
+
+class TestSittingsCountWithoutNaming:
+    def _sitting(self) -> str:
+        return _as(DM_TOKEN).post("/api/table/sitting", json={
+            "campaign": SLUG, "on": "2026-09-14"}).json()["id"]
+
+    def test_a_player_gets_counts_and_their_own_answer(self, table):
+        sitting = self._sitting()
+        _as(PLAYER_TOKEN).post("/api/table/sitting/answer", json={
+            "campaign": SLUG, "sitting": sitting, "answer": "yes"})
+        row = _as(PLAYER_TOKEN).get(
+            "/api/table/sittings", params={"campaign": SLUG}).json()["sittings"][0]
+        assert row["yes"] == 1 and row["no"] == 0 and row["maybe"] == 0
+        assert row["mine"] == "yes"
+        assert "who" not in row, "the roster leaked into a player payload"
+
+    def test_the_dm_still_sees_who_said_what(self, table):
+        sitting = self._sitting()
+        _as(PLAYER_TOKEN).post("/api/table/sitting/answer", json={
+            "campaign": SLUG, "sitting": sitting, "answer": "no"})
+        row = _as(DM_TOKEN).get(
+            "/api/table/sittings", params={"campaign": SLUG}).json()["sittings"][0]
+        assert row["who"]["no"] == ["ben"] and row["no"] == 1
