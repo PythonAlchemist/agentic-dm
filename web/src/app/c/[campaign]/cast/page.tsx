@@ -30,7 +30,14 @@ import { tableAPI, type CastMember } from '@/lib/api'
  * could never print YOURS at all. `plane` is the field the rest of this
  * product already reads for exactly this question (`ENTITY_PLAYER` in
  * `reader.py`, `EntityProfile.tsx`), so the Cast room reads the same one:
- * `'campaign'` is YOURS, anything else is BOOK.
+ * `'campaign'` is YOURS, any other NON-EMPTY plane is BOOK.
+ *
+ * AN UNKNOWN PLANE ASSERTS NOTHING. `CAST_PLAYER` selects
+ * `coalesce(e.plane, '') AS plane`, so a node the graph never recorded a plane
+ * for arrives as `''` -- and mapping that to BOOK stamps "a published book
+ * says this" on a figure whose origin nobody knows. `Tonight.tsx` already
+ * renders no mark for exactly this case; two rooms that exist to agree may not
+ * disagree about the one thing they both draw. No plane, no mark.
  *
  * N-SAFE GRID. `auto-fill`/`minmax` wraps at whatever width the viewport and
  * the cast size allow; nothing here counts to four.
@@ -81,7 +88,9 @@ export default function CastPage() {
               )}
 
               <div className="mt-auto flex items-center gap-3 pt-1">
-                <SourceMark source={member.plane === 'campaign' ? 'yours' : 'book'} />
+                {member.plane && (
+                  <SourceMark source={member.plane === 'campaign' ? 'yours' : 'book'} />
+                )}
                 {member.at_session && (
                   <span className="text-label text-ink-faint">
                     met session {member.at_session.split('-').pop()}

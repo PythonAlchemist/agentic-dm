@@ -75,6 +75,19 @@ describe('Cast', () => {
     expect(screen.getByText(/BOOK/)).toBeTruthy()
   })
 
+  it('asserts nothing when the graph never recorded a plane', async () => {
+    // `CAST_PLAYER` selects `coalesce(e.plane, '') AS plane`, so '' is a real
+    // row the query author anticipated. Mapping it to BOOK stamps "a published
+    // book says this" on a figure whose origin nobody knows -- and `Tonight`
+    // already renders no mark for exactly this case, so the two rooms that
+    // exist to agree would disagree.
+    castRows = [member({ id: 'e-unknown', name: 'Nobody knows', plane: '' })]
+    render(<CastPage />)
+    await screen.findByText('Nobody knows')
+    expect(screen.queryByText(/BOOK/)).toBeNull()
+    expect(screen.queryByText(/YOURS/)).toBeNull()
+  })
+
   it('renders a cast of one', async () => {
     castRows = [member({ id: 'e-solo', name: 'Solo' })]
     render(<CastPage />)
