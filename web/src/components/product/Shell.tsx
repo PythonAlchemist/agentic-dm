@@ -36,6 +36,18 @@ import { CHROME } from '@/lib/palette'
  * bookmarked scene got a wall of failed requests and a page that looked empty
  * rather than locked. An empty screen and a locked one are the two states a
  * reader must never confuse, because only one of them is worth waiting for.
+ *
+ * FOUR ROOMS, NOT SIX. A player gets Tonight, Party, Cast and Journal.
+ * Character and Maps are missing on purpose, for the same reason the fork
+ * above exists. Character is blocked on `ddb-mcp` reading a full sheet: 4 of
+ * 5 of this table's D&D Beyond characters are private, and the authenticated
+ * scrape returns race, class and ability scores -- nothing a sheet needs. A
+ * nav item leading to a room that fails for most of the table is the same
+ * mistake as the locked doors this fork exists to remove -- it just fails
+ * later. Maps has no index route: `src/app/c/[campaign]/` has `m/[id]` for a
+ * single map and no page to land on, so a nav entry would 404. Character
+ * lands when `ddb-mcp` can read a full sheet; Maps lands with its index
+ * route.
  */
 export function Shell({
   campaign,
@@ -44,7 +56,16 @@ export function Shell({
   aside,
 }: {
   campaign?: string
-  section?: 'prep' | 'library' | 'play' | 'party' | 'settings' | 'log' | 'told'
+  section?:
+    | 'prep'
+    | 'library'
+    | 'play'
+    | 'party'
+    | 'settings'
+    | 'log'
+    | 'told'
+    | 'tonight'
+    | 'cast'
   children: ReactNode
   aside?: ReactNode
 }) {
@@ -96,17 +117,17 @@ export function Shell({
         {campaign && role !== null && (
           <>
             <span className="mr-3 truncate text-meta text-ink-faint">{campaign}</span>
-            <Tab href={`/c/${campaign}`} on={section === 'prep'}>
-              {runs ? 'Prep' : 'Your table'}
-            </Tab>
-            <Tab href={`/c/${campaign}/log`} on={section === 'log'}>
-              Log
-            </Tab>
-            <Tab href={`/c/${campaign}/party`} on={section === 'party'}>
-              Party
-            </Tab>
-            {runs && (
+            {runs ? (
               <>
+                <Tab href={`/c/${campaign}`} on={section === 'prep'}>
+                  Prep
+                </Tab>
+                <Tab href={`/c/${campaign}/log`} on={section === 'log'}>
+                  Log
+                </Tab>
+                <Tab href={`/c/${campaign}/party`} on={section === 'party'}>
+                  Party
+                </Tab>
                 <Tab href={`/c/${campaign}/library`} on={section === 'library'}>
                   Library
                 </Tab>
@@ -118,6 +139,21 @@ export function Shell({
                 </Tab>
                 <Tab href={`/c/${campaign}/settings`} on={section === 'settings'}>
                   Setup
+                </Tab>
+              </>
+            ) : (
+              <>
+                <Tab href={`/c/${campaign}`} on={section === 'tonight'}>
+                  Tonight
+                </Tab>
+                <Tab href={`/c/${campaign}/party`} on={section === 'party'}>
+                  Party
+                </Tab>
+                <Tab href={`/c/${campaign}/cast`} on={section === 'cast'}>
+                  Cast
+                </Tab>
+                <Tab href={`/c/${campaign}/log`} on={section === 'log'}>
+                  Journal
                 </Tab>
               </>
             )}
