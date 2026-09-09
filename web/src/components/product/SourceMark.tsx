@@ -15,17 +15,28 @@ import { SOURCE, SOURCE_GLYPH, SOURCE_WORD } from '@/lib/palette'
  * fact about the AUTHORSHIP, useful to the person writing and corrosive to the
  * person playing". A payload should never carry it here; if one ever does,
  * this renders nothing rather than becoming the leak.
+ *
+ * THE RUNTIME CHECK IS AN ALLOW-LIST, NOT A DENY-LIST OF 'invented'. This is
+ * the untyped boundary -- payload data, which `PlayerSource` cannot guard --
+ * so the question it must answer is "is this one of the three a player may
+ * see", not "is this the one value we happen to have named". A deny-list only
+ * excludes what someone remembered to name; the day `palette.ts` grows a
+ * fifth source, a deny-list lets it straight through, rendered with whatever
+ * glyph and hue that file assigns it -- the exact leak this component exists
+ * to stop, reintroduced by an edit three files away. An allow-list excludes
+ * everything not on it BY DEFAULT, including a value that is merely a typo.
  */
 export type PlayerSource = 'book' | 'yours' | 'table'
 
+/** The only sources a player may ever see. Checked against, not `!== 'invented'`
+ *  -- see the ruling above. */
+const PLAYER_SOURCES: readonly string[] = ['book', 'yours', 'table']
+
 export function SourceMark({ source }: { source: PlayerSource }) {
-  // A RUNTIME GUARD, NOT ONLY A TYPE. `PlayerSource` excludes 'invented', but
-  // `palette.ts` rightly defines a word and glyph for it too -- it is the
-  // contract for every source, including the DM's own. So `SOURCE_WORD` is
-  // never falsy for 'invented', and a lookup-then-check-truthy guard would
-  // silently render it. This checks the one value that must never reach a
-  // player, explicitly, rather than trusting the type alone.
-  if ((source as string) === 'invented') return null
+  // FAILS CLOSED. Anything not in the allow-list -- 'invented', a future
+  // fifth source, a typo, `undefined` -- renders nothing, rather than a span
+  // full of `undefined  undefined` from a missed lookup.
+  if (!PLAYER_SOURCES.includes(source)) return null
   // THE WORD COMES FROM `palette.ts`, NOT FROM A SECOND MAP HERE. That file is
   // the contract for every provenance channel, and a local copy of the words
   // is the copy that disagrees the day one of them is reworded.
