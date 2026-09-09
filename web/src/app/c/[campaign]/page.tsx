@@ -6,23 +6,30 @@ import { useParams } from 'next/navigation'
 
 import { Shell } from '@/components/product/Shell'
 import { Sittings } from '@/components/product/Sittings'
+import { Tonight } from '@/components/product/Tonight'
 import { WhatWeKnow } from '@/components/product/WhatWeKnow'
 import {
   labAPI,
   tableAPI,
   type CampaignElement,
-  type LogNight,
   type OrderRow,
   type Whoami,
 } from '@/lib/api'
 import { CHROME, SOURCE, SOURCE_EDGE, SOURCE_GLYPH } from '@/lib/palette'
 
 /**
- * The table's own page: what is coming, and who is in it.
+ * The table's own page: what is coming, and who is in it -- for a DM.
  *
  * PREP IS THE DEFAULT POSTURE, not the lab's canon-only bench. A DM opening
  * this app is working on their game, so their own material leads and the book
  * is what it draws on.
+ *
+ * A PLAYER GETS `Tonight` INSTEAD, WHOLESALE, not a fork inside this grid.
+ * `Tonight` owns its own layout -- a main column plus its own rail -- and
+ * none of the DM's fetches: the running order and the DM's own cast are both
+ * refused to a player outright, so firing them here for nothing would be the
+ * same 403-on-load mistake the effect below already guards against for
+ * `labAPI`. See `Tonight`'s own docstring for why it is shaped the way it is.
  */
 export default function CampaignHome() {
   const params = useParams<{ campaign: string }>()
@@ -31,11 +38,9 @@ export default function CampaignHome() {
   const [order, setOrder] = useState<OrderRow[]>([])
   const [cast, setCast] = useState<CampaignElement[]>([])
   const [who, setWho] = useState<Whoami | null>(null)
-  const [recent, setRecent] = useState<LogNight[]>([])
 
   useEffect(() => {
     tableAPI.whoami(campaign).then(setWho).catch(() => undefined)
-    tableAPI.log(campaign).then((r) => setRecent(r.log)).catch(() => undefined)
   }, [campaign])
 
   // ASKED FOR ONLY BY THE PERSON ALLOWED TO HAVE IT. Both of these are refused
@@ -49,10 +54,6 @@ export default function CampaignHome() {
 
   const yours = order.filter((row) => row.origin === 'campaign')
   const next = order.filter((row) => !row.skipped).slice(0, 8)
-  // A PLAYER GETS NO PREP COLUMN AT ALL. Both of its sources are refused to
-  // them, so the honest rendering is to leave it out rather than to draw an
-  // empty list that reads as "your DM has planned nothing".
-  //
   // UNKNOWN IS NOT THE DM. While `whoami` is in flight nobody is either
   // column, which costs a moment of blank space and avoids showing a player
   // the DM's headings before the answer arrives.
@@ -60,66 +61,11 @@ export default function CampaignHome() {
   const plays = who !== null && !runs
 
   return (
-    <Shell campaign={campaign} section="prep">
+    <Shell campaign={campaign} section={runs ? 'prep' : 'tonight'}>
+      {plays && <Tonight campaign={campaign} />}
+
+      {runs && (
       <div className="mx-auto grid max-w-5xl gap-8 px-6 py-12 md:grid-cols-[1fr_18rem]">
-        {/* A PLAYER GETS THEIR OWN COLUMN, not the absence of the DM's. An
-            empty page reads as a product that does not work; the last night's
-            worth of what they were told is the thing they actually came back
-            for. */}
-        {plays && (
-          <div>
-            <h1 className="text-title font-medium text-ink">
-              Where we got to
-            </h1>
-            <p className="mt-1 text-ui text-ink-dim">
-              The last of what your DM has shown the table.
-            </p>
-
-            {recent.slice(0, 2).map((night) => (
-              <section key={night.number} className="mt-6">
-                <h2 className="label text-ink-faint">
-                  {night.number === 0
-                    ? 'Before the first session'
-                    : `Session ${night.number}`}
-                  {night.title ? ` — ${night.title}` : ''}
-                </h2>
-                <ul className="mt-2 flex flex-col gap-1">
-                  {night.learned.map((one) => (
-                    <li key={one.id}>
-                      <Link
-                        href={
-                          one.kind === 'scene'
-                            ? `/c/${campaign}/s/${encodeURIComponent(one.id)}`
-                            : `/c/${campaign}/e/${encodeURIComponent(one.id)}`
-                        }
-                        className="text-ui text-ink-dim hover:underline"
-                      >
-                        {one.name}
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ))}
-
-            {recent.length === 0 && (
-              <p className="mt-6 text-ui text-ink-faint">
-                Your DM has not shown the table anything yet.
-              </p>
-            )}
-
-            {recent.length > 2 && (
-              <Link
-                href={`/c/${campaign}/log`}
-                className="mt-6 inline-block text-meta text-ink-dim hover:text-ink"
-              >
-                the whole log →
-              </Link>
-            )}
-          </div>
-        )}
-
-        {runs && (
         <div>
           <h1 className="text-title font-medium text-ink">What&rsquo;s next</h1>
           <p className="mt-1 text-ui text-ink-dim">
@@ -157,11 +103,8 @@ export default function CampaignHome() {
             )}
           </ol>
         </div>
-        )}
 
         <aside>
-          {runs && (
-          <>
           {/* SAID ONCE, AT THE TOP. Every name in this list is the DM's own,
               so colouring all fourteen amber marked nothing and made the
               loudest thing on the screen the one carrying no information. A
@@ -194,23 +137,17 @@ export default function CampaignHome() {
           <p className="mt-4 text-label text-ink-faint">
             {yours.length} of {order.length} scenes are yours
           </p>
-          </>
-          )}
 
           <div className="mt-8">
             <Sittings campaign={campaign} who={who} />
           </div>
 
-          {/* FOR EVERYONE, and for a player it is the ONLY part of this page
-              that answers. The running order and the cast are refused to them
-              outright -- a running order is the plot of everything they have
-              not reached, listed in order -- so those panels come back empty
-              and this is what is theirs. */}
           <div className="mt-8">
             <WhatWeKnow campaign={campaign} />
           </div>
         </aside>
       </div>
+      )}
     </Shell>
   )
 }
