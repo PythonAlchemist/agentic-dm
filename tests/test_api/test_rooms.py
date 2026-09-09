@@ -35,6 +35,7 @@ SLUG = "test-rooms-table"
 #: away from a DETACH DELETE.
 MINTED_ENTITY_IDS = [
     "e-met", "e-unmet", "e-alias", "e-inv", "e-route", "e-face",
+    "e-canon-plane", "e-yours-plane",
     "wheel-lock key", "the DM's notebook", "saltmarrow", "kira", "brannock",
     "pytest-cos:strahd-von-zarovich",
     f"hb:{SLUG}:the-party",
@@ -126,6 +127,36 @@ def test_the_cast_uses_the_name_the_table_learned(table):
     # `cos:strahd-von-zarovich`), so the row DOES carry it. The `xfail` below
     # makes that sweeping claim on a canon-shaped id, where it fails honestly.
     assert "Strahd" not in row["name"], "the name field is the alias, never the true one"
+
+
+@pytest.mark.neo4j
+def test_the_cast_reports_plane_not_as_name(table):
+    """Regression for the fix-round finding: the Cast room's provenance mark
+    must read `plane` (where the FIGURE came from), never `as_name` (a
+    property of the REVEALED edge -- what the DM chose to call the figure at
+    reveal time). Keying the mark off `as_name` prints TABLE on a canon NPC
+    met under a false name and BOOK on a homebrew one met under their own,
+    and can never print YOURS at all.
+
+    Both entities below carry the SAME `as_name`, so a regression back to
+    deriving provenance from it would report the same plane for both instead
+    of one of each.
+    """
+    with neo4j_session() as s:
+        s.run(
+            "MATCH (c:Campaign {slug:$slug}) "
+            "CREATE (canon:Entity {id:'e-canon-plane', name:'Ismark Kolyanovich', "
+            "                      kind:'npc', plane:'canon'}) "
+            "CREATE (yours:Entity {id:'e-yours-plane', name:'A contact you made up', "
+            "                      kind:'npc', plane:'campaign'}) "
+            "CREATE (c)-[:REVEALED {as_name:'the wanderer', at_session:'s1'}]->(canon) "
+            "CREATE (c)-[:REVEALED {as_name:'the wanderer', at_session:'s1'}]->(yours)",
+            {"slug": SLUG},
+        )
+        found = reader.cast_for(s, slug=SLUG, reader="somebody")
+    by_id = {row["id"]: row for row in found}
+    assert by_id["e-canon-plane"]["plane"] == "canon"
+    assert by_id["e-yours-plane"]["plane"] == "campaign"
 
 
 @pytest.mark.neo4j

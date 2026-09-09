@@ -19,11 +19,26 @@ import { SourceMark } from '@/components/product/SourceMark'
  * the data does not exist. A placeholder number here is a lie a player would
  * act on at a table.
  *
- * FIVE INDEPENDENT LOADS, NOT ONE. The next sitting, the trail, last night's
- * grants, what is carried and where the party is are five different graph
- * reads with no shared shape; forcing them through one `Promise.all` would
- * mean one slow or failing call blanks a screen the other four are ready to
- * show.
+ * FIVE INDEPENDENT LOADS, NOT ONE. The sittings on the table, the trail, last
+ * night's grants, what is carried and where the party is are five different
+ * graph reads with no shared shape; forcing them through one `Promise.all`
+ * would mean one slow or failing call blanks a screen the other four are
+ * ready to show.
+ *
+ * NO SITTING IS PICKED AS "NEXT". `scheduling.SITTINGS` orders by `s.on`,
+ * which is free text the module explicitly refuses to parse -- "Thursday
+ * after next" is a documented accepted value -- so `sittings[0]` is the
+ * lexicographically smallest string across every proposed evening, played or
+ * not, never a chronological "next". Every sitting is shown instead, in
+ * whatever order the graph returns them; only `nights[0]` gets to claim an
+ * order, because `player.log` really is `ORDER BY number DESC`.
+ *
+ * RSVP AND THE ASK BOX LIVE NEXT TO THIS ROOM, NOT INSIDE IT. `Sittings` (the
+ * yes/maybe/no buttons) and `WhatWeKnow` (the retrieval-only `/ask` box) are
+ * both already-shipped, already-correct components with their own state and
+ * their own tests; re-implementing either one here, read-only, would be a
+ * second copy of a working control that a player could act on believing it
+ * does something.
  */
 export function Tonight({ campaign }: { campaign: string }) {
   const [sittings, setSittings] = useState<Sitting[]>([])
@@ -73,11 +88,8 @@ export function Tonight({ campaign }: { campaign: string }) {
   useEffect(loadInventory, [loadInventory])
   useEffect(loadMaps, [loadMaps])
 
-  // NEWEST FIRST IS ALREADY THE SHAPE. `/table/sittings` and `/table/log` are
-  // both documented newest-first, so the head of each array is "next" and
-  // "last time" without a sort here that could silently disagree with the
-  // backend's own ordering.
-  const next = sittings[0]
+  // `nights[0]` IS THE LAST NIGHT PLAYED -- see the docstring's ruling on why
+  // there is no equivalent single pick for `sittings`.
   const last = nights[0]
 
   return (
@@ -86,12 +98,23 @@ export function Tonight({ campaign }: { campaign: string }) {
         <h1 className="text-title font-medium text-ink">Tonight</h1>
 
         <section className="mt-4">
-          <h2 className="label text-ink-faint">Next up</h2>
-          {next ? (
-            <div className="mt-1">
-              <p className="text-ui text-ink">{next.on}</p>
-              {next.note && <p className="mt-1 text-ui text-ink-dim">{next.note}</p>}
-            </div>
+          <h2 className="label text-ink-faint">On the table</h2>
+          {/* EVERY SITTING, NOT "THE NEXT ONE" -- see the docstring. `on` is
+              free text a DM typed ("Thursday after next"), so the table's own
+              words are the only honest ordering this room can offer; picking
+              a single row to lead with would be a guess dressed as a fact.
+              RSVP lives in `Sittings`, alongside this room. */}
+          {sittings.length > 0 ? (
+            <ul className="mt-1 flex flex-col gap-3">
+              {sittings.map((sitting) => (
+                <li key={sitting.id}>
+                  <p className="text-ui text-ink">{sitting.on}</p>
+                  {sitting.note && (
+                    <p className="mt-1 text-ui text-ink-dim">{sitting.note}</p>
+                  )}
+                </li>
+              ))}
+            </ul>
           ) : (
             <p className="mt-1 text-ui text-ink-faint">No evening on the table yet.</p>
           )}

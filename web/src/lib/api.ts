@@ -924,6 +924,11 @@ export type CastMember = {
   at_session: string
   blurb: string
   portrait: string
+  /** Where the FIGURE came from -- 'campaign' for a DM-authored NPC, the
+   *  book's own plane otherwise. Not to be confused with `as_name`, which is
+   *  a property of the reveal (what the DM chose to call them), not of the
+   *  figure itself. */
+  plane: string
 }
 
 export const tableAPI = {

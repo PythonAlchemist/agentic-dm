@@ -237,7 +237,15 @@ RETURN e.id AS id,
        coalesce(g.as_name, '') AS as_name,
        coalesce(g.at_session, '') AS at_session,
        coalesce(e.role, '') AS blurb,
-       coalesce(head(portraits), '') AS portrait
+       coalesce(head(portraits), '') AS portrait,
+       // WHERE THE FIGURE ITSELF CAME FROM, NOT WHERE ITS NAME CAME FROM.
+       // `as_name` is a property of the REVEALED edge -- what the DM chose to
+       // call this figure at reveal time -- and says nothing about whether
+       // the figure is canon or homebrew. `plane` is the field every other
+       // provenance line in this product reads for that question (see
+       // `ENTITY_PLAYER` above and `EntityProfile.tsx`), so the Cast room
+       // reads the same field rather than inventing a second answer to it.
+       coalesce(e.plane, '') AS plane
 ORDER BY name
 """
 

@@ -24,12 +24,23 @@ import { CHROME, SOURCE, SOURCE_EDGE, SOURCE_GLYPH } from '@/lib/palette'
  * this app is working on their game, so their own material leads and the book
  * is what it draws on.
  *
- * A PLAYER GETS `Tonight` INSTEAD, WHOLESALE, not a fork inside this grid.
- * `Tonight` owns its own layout -- a main column plus its own rail -- and
- * none of the DM's fetches: the running order and the DM's own cast are both
- * refused to a player outright, so firing them here for nothing would be the
- * same 403-on-load mistake the effect below already guards against for
+ * A PLAYER GETS `Tonight` INSTEAD OF THE COLUMN ABOVE, not a fork inside this
+ * grid. `Tonight` owns its own layout -- a main column plus its own rail --
+ * and none of the DM's fetches: the running order and the DM's own cast are
+ * both refused to a player outright, so firing them here for nothing would be
+ * the same 403-on-load mistake the effect below already guards against for
  * `labAPI`. See `Tonight`'s own docstring for why it is shaped the way it is.
+ *
+ * `Sittings` AND `WhatWeKnow` STILL RUN FOR A PLAYER, next to `Tonight`
+ * rather than inside it. Both predate this room and both stay exactly as
+ * they were: `Sittings` carries the RSVP buttons only an identified player
+ * can press, and `WhatWeKnow` is the `/ask` box -- retrieval over what the
+ * table has actually been shown, no model in the loop, so the no-generative-
+ * controls rule does not touch it. `Tonight` shows every sitting for context
+ * but presses no button; taking these two components away from a player
+ * would have deleted their only way to answer a proposed evening and their
+ * only way to ask the table's shared memory a question, for no reason this
+ * plan asked for.
  */
 export default function CampaignHome() {
   const params = useParams<{ campaign: string }>()
@@ -62,7 +73,21 @@ export default function CampaignHome() {
 
   return (
     <Shell campaign={campaign} section={runs ? 'prep' : 'tonight'}>
-      {plays && <Tonight campaign={campaign} />}
+      {plays && (
+        <>
+          <Tonight campaign={campaign} />
+          {/* FOR EVERYONE, and for a player these are the only parts of the
+              page that answer back: the running order and the DM's own cast
+              are refused to them outright, so those panels do not exist here
+              at all, and this is what is theirs. */}
+          <div className="mx-auto max-w-3xl px-6 pb-12">
+            <Sittings campaign={campaign} who={who} />
+            <div className="mt-8">
+              <WhatWeKnow campaign={campaign} />
+            </div>
+          </div>
+        </>
+      )}
 
       {runs && (
       <div className="mx-auto grid max-w-5xl gap-8 px-6 py-12 md:grid-cols-[1fr_18rem]">

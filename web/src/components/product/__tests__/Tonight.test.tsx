@@ -73,7 +73,7 @@ vi.mock('@/lib/api', () => ({
 import { Tonight } from '@/components/product/Tonight'
 
 describe('Tonight', () => {
-  it('leads with the next sitting', async () => {
+  it('shows an evening on the table', async () => {
     render(<Tonight campaign="p13-home" />)
     await waitFor(() => expect(screen.getByText(/Thursday Sep 11/)).toBeTruthy())
   })

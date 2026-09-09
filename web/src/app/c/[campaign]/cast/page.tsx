@@ -21,13 +21,16 @@ import { tableAPI, type CastMember } from '@/lib/api'
  * else, or building a display name out of other fields, is how a leak like
  * that gets reintroduced three files away from the query that prevents it.
  *
- * THE MARK READS THE ALIAS, NOT A SOURCE THE ROW DOESN'T CARRY. This row has
- * no provenance field -- `cast_for` sends `name`, `kind`, `as_name`,
- * `at_session`, `blurb`, `portrait` and nothing else. Whether the table gave
- * someone a name of its own IS a provenance fact, though: an empty `as_name`
- * means the book's own name was used unchanged (BOOK); a non-empty one means
- * the table decided what to call them, in play, in no book (TABLE) -- exactly
- * `palette.ts`'s definition of that source.
+ * THE MARK READS `plane`, NOT `as_name`. `as_name` is a property of the
+ * REVEALED edge -- what the DM chose to call this figure at reveal time -- and
+ * says nothing about whether the figure itself is canon or homebrew. A canon
+ * NPC met under a false name still has `as_name` set; a DM-authored NPC met
+ * under their own name still has it empty. Reading `as_name` for provenance
+ * printed BOOK on homebrew and TABLE on canon, both confidently wrong, and
+ * could never print YOURS at all. `plane` is the field the rest of this
+ * product already reads for exactly this question (`ENTITY_PLAYER` in
+ * `reader.py`, `EntityProfile.tsx`), so the Cast room reads the same one:
+ * `'campaign'` is YOURS, anything else is BOOK.
  *
  * N-SAFE GRID. `auto-fill`/`minmax` wraps at whatever width the viewport and
  * the cast size allow; nothing here counts to four.
@@ -78,7 +81,7 @@ export default function CastPage() {
               )}
 
               <div className="mt-auto flex items-center gap-3 pt-1">
-                <SourceMark source={member.as_name ? 'table' : 'book'} />
+                <SourceMark source={member.plane === 'campaign' ? 'yours' : 'book'} />
                 {member.at_session && (
                   <span className="text-label text-ink-faint">
                     met session {member.at_session.split('-').pop()}
