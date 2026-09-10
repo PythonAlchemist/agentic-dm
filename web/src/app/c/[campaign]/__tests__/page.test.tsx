@@ -40,6 +40,13 @@ vi.mock('@/lib/api', async (orig) => {
       log: async () => ({ log: [] }),
       inventory: async () => ({ held: [] }),
       maps: async () => ({ maps: [] }),
+      // THE FIFTH LOAD, AND THE ONE THIS FILE FORGOT. Tonight's rail gained a
+      // character tile, so `Tonight` now calls `characters` too. Without it the
+      // spread above hands back the REAL function, which reaches the network in
+      // jsdom -- and these three tests failed in isolation from that day on
+      // while the full suite stayed green, because another file's timing hid
+      // it. Adding three test files elsewhere was enough to stop hiding it.
+      characters: async () => ({ characters: [] }),
     },
     labAPI: {
       ...real.labAPI,
