@@ -18,13 +18,14 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { Held, LogNight, MapRow, SessionRow, Sitting, Whoami } from '@/lib/api'
+import type { CharacterRow, Held, LogNight, MapRow, SessionRow, Sitting, Whoami } from '@/lib/api'
 
 let sittingRows: Sitting[] = []
 let sessionRows: SessionRow[] = []
 let logRows: LogNight[] = []
 let heldRows: Held[] = []
 let mapRows: MapRow[] = []
+let characterRows: CharacterRow[] = []
 let sittingCalls = 0
 
 vi.mock('@/lib/api', async (orig) => {
@@ -41,6 +42,7 @@ vi.mock('@/lib/api', async (orig) => {
       log: async () => ({ log: logRows }),
       inventory: async () => ({ held: heldRows }),
       maps: async () => ({ maps: mapRows }),
+      characters: async () => ({ characters: characterRows }),
     },
   }
 })
@@ -117,6 +119,7 @@ describe('Tonight', () => {
     logRows = [night()]
     heldRows = [held()]
     mapRows = [map()]
+    characterRows = []
   })
 
   it('shows each evening exactly once, with the DM note that used to sit above it', async () => {
@@ -190,5 +193,28 @@ describe('Tonight', () => {
     sittingRows = []
     render(<Tonight campaign="p13-home" who={PLAYER} />)
     await waitFor(() => expect(screen.getByText('No evenings on the table.')).toBeTruthy())
+  })
+
+  it('carries your character in the rail, as a door to the room', async () => {
+    characterRows = [{
+      id: 'hb:p:vex', name: 'Vex', player: 'kira', active: true, mine: true,
+      vitals: { hp_current: 20, hp_max: 27, temp: 0, hit_dice_left: 3,
+                saves_ok: 0, saves_fail: 0, conditions: [], notes: '' },
+    }]
+    render(<Tonight campaign="p13-home" who={null} />)
+    await waitFor(() => expect(screen.getByText('Vex')).toBeTruthy())
+    expect(screen.getByText('20 / 27 HP')).toBeTruthy()
+    expect(screen.getByText('Vex').closest('a')?.getAttribute('href')).toBe(
+      '/c/p13-home/character',
+    )
+  })
+
+  it('offers the door even before a character exists', async () => {
+    render(<Tonight campaign="p13-home" who={null} />)
+    await waitFor(() =>
+      expect(screen.getByText(/make your character/i)).toBeTruthy())
+    expect(
+      screen.getByText(/make your character/i).closest('a')?.getAttribute('href'),
+    ).toBe('/c/p13-home/character')
   })
 })

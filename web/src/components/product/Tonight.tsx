@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
 
-import { tableAPI, type Held, type LogNight, type MapRow, type SessionRow, type Whoami } from '@/lib/api'
+import { tableAPI, type CharacterRow, type Held, type LogNight, type MapRow, type SessionRow, type Whoami } from '@/lib/api'
 import { CHROME } from '@/lib/palette'
 import { Sittings } from '@/components/product/Sittings'
 import { SourceMark } from '@/components/product/SourceMark'
@@ -17,9 +17,12 @@ import { SourceMark } from '@/components/product/SourceMark'
  * currently knows it. The sessions are still here -- as a trail across the
  * top and as the Journal -- but nothing hangs off them.
  *
- * NO HIT POINTS. The mockups drew them; nothing in the repo mints a `:PC`, so
- * the data does not exist. A placeholder number here is a lie a player would
- * act on at a table.
+ * YOUR CHARACTER LEADS THE RAIL. The 2026-09-10 spec minted real `:PC`s, so
+ * the number here is the graph's, not a placeholder -- and the tile is the
+ * door that makes the Character room discoverable, which is what the rail
+ * was specced to carry ("a rail carrying your character, the party, the
+ * haul and where you are"). Before one exists, the same door reads "Make
+ * your character": an empty state that answers back, never a blank.
  *
  * EVERY TILE IS A DOOR. A learned name goes to the thing itself, a trail row
  * to that night in the Journal, a map to the map. The home this room replaced
@@ -30,11 +33,12 @@ import { SourceMark } from '@/components/product/SourceMark'
  * it lights up under the cursor and lies. Nothing here wears that hover
  * without going somewhere.
  *
- * FOUR INDEPENDENT LOADS, NOT ONE. The trail, last night's grants, what is
- * carried and where the party is are four different graph reads with no shared
- * shape; forcing them through one `Promise.all` would mean one slow or failing
- * call blanks a screen the other three are ready to show. The sittings are a
- * fifth read and this room no longer makes it -- see below.
+ * FIVE INDEPENDENT LOADS, NOT ONE. The trail, last night's grants, what is
+ * carried, where the party is, and your character are five different graph
+ * reads with no shared shape; forcing them through one `Promise.all` would
+ * mean one slow or failing call blanks a screen the other four are ready to
+ * show. The sittings are a sixth read and this room no longer makes it -- see
+ * below.
  *
  * THE SITTINGS ARE `Sittings`, RENDERED HERE, NOT LISTED AGAIN. This room used
  * to draw its own read-only "On the table" list directly above the very same
@@ -64,6 +68,7 @@ export function Tonight({ campaign, who }: { campaign: string; who: Whoami | nul
   const [nights, setNights] = useState<LogNight[]>([])
   const [held, setHeld] = useState<Held[]>([])
   const [maps, setMaps] = useState<MapRow[]>([])
+  const [chars, setChars] = useState<CharacterRow[]>([])
 
   const loadSessions = useCallback(() => {
     tableAPI
@@ -93,14 +98,28 @@ export function Tonight({ campaign, who }: { campaign: string; who: Whoami | nul
       .catch(() => undefined)
   }, [campaign])
 
+  const loadCharacters = useCallback(() => {
+    tableAPI
+      .characters(campaign)
+      .then((r) => setChars(r.characters))
+      .catch(() => undefined)
+  }, [campaign])
+
   useEffect(loadSessions, [loadSessions])
   useEffect(loadLog, [loadLog])
   useEffect(loadInventory, [loadInventory])
   useEffect(loadMaps, [loadMaps])
+  useEffect(loadCharacters, [loadCharacters])
 
   // `nights[0]` IS THE LAST NIGHT PLAYED -- see the docstring's ruling on why
   // there is no equivalent single pick for the sittings.
   const last = nights[0]
+
+  // `mine`/`active` ARE THE SERVER'S ANSWERS -- the roster's names are
+  // display-shaped, so comparing readers here would be comparing a local
+  // part to an email.
+  const me = chars.filter((c) => c.mine).find((c) => c.active)
+    ?? chars.filter((c) => c.mine)[0]
 
   return (
     <div className="mx-auto grid max-w-5xl gap-8 px-6 py-12 md:grid-cols-[1fr_18rem]">
@@ -179,7 +198,29 @@ export function Tonight({ campaign, who }: { campaign: string; who: Whoami | nul
       </div>
 
       <aside>
-        <h2 className="label text-ink-faint">What the party carries</h2>
+        <h2 className="label text-ink-faint">Your character</h2>
+        <div className="mt-3">
+          {me ? (
+            <Link
+              href={`/c/${campaign}/character`}
+              className={`flex h-9 items-center gap-3 rounded-md px-2 ${CHROME.row}`}
+            >
+              <span className="text-ui text-ink">{me.name}</span>
+              <span className="ml-auto shrink-0 text-label text-ink-faint">
+                {me.vitals.hp_current} / {me.vitals.hp_max} HP
+              </span>
+            </Link>
+          ) : (
+            <Link
+              href={`/c/${campaign}/character`}
+              className="text-ui text-ink-faint hover:text-ink-dim"
+            >
+              Make your character
+            </Link>
+          )}
+        </div>
+
+        <h2 className="mt-8 label text-ink-faint">What the party carries</h2>
         <ul className="mt-3 flex flex-col gap-1">
           {held.map((one) => (
             <li key={one.item_id} className="flex items-baseline gap-2">
