@@ -7,6 +7,15 @@ import { useParams } from 'next/navigation'
 import { Shell } from '@/components/product/Shell'
 import { tableAPI, type CharacterOne, type CharacterRow } from '@/lib/api'
 import { CHROME } from '@/lib/palette'
+import { humanizeWhen } from '@/lib/when'
+
+//: A CONDITION IS A CHIP, NOT A PARAGRAPH -- agrees with the backend's own
+//: `characters.CONDITION_MAX_LEN`. The two are not the same import (one is
+//: Python, one is TypeScript) so they are kept in sync by hand, the same way
+//: `VitalsRequest` and `characters.WRITABLE` already are across this
+//: boundary; a mismatch here only ever makes the client refuse EARLIER than
+//: the server would, never later.
+const CONDITION_MAX_LEN = 24
 
 /**
  * The live state IS the room. The sheet stays on D&D Beyond, where the
@@ -109,12 +118,15 @@ export default function CharacterPage() {
           <>
             <div className="flex items-baseline gap-3">
               <h1 className="text-title font-medium text-ink">{one.name}</h1>
+              {/* THE SWITCHER SHOWS ONLY THE ALTERNATIVES, not the active
+                  character's own name again -- the H1 already says that,
+                  one line up, in the same line of sight. Repeating it
+                  beside itself read as a bug (QA finding 7). */}
               {mine !== null && mine.length > 1 && (
                 <span className="flex gap-2">
-                  {mine.map((c) =>
-                    c.id === one.id ? (
-                      <span key={c.id} className="text-label text-ink">{c.name}</span>
-                    ) : (
+                  {mine
+                    .filter((c) => c.id !== one.id)
+                    .map((c) => (
                       <button
                         key={c.id}
                         onClick={() => choose(c.id)}
@@ -122,17 +134,19 @@ export default function CharacterPage() {
                       >
                         {c.name}
                       </button>
-                    ),
-                  )}
+                    ))}
                 </span>
               )}
             </div>
 
-            {/* WHO MOVED MY NUMBERS. Only when it was not you. */}
+            {/* WHO MOVED MY NUMBERS. Only when it was not you. Said in
+                words a person would say ("a few minutes ago"), not the raw
+                ISO stamp the server sends -- the exact instant is still one
+                hover away in `title`. */}
             {one.by && !one.by_me && (
-              <p className="mt-1 text-meta text-ink-faint">
+              <p className="mt-1 text-meta text-ink-faint" title={one.at || undefined}>
                 last changed by {one.by}
-                {one.at ? ` · ${one.at}` : ''}
+                {one.at ? ` · ${humanizeWhen(one.at)}` : ''}
               </p>
             )}
 
@@ -206,6 +220,13 @@ function NumberTile({
           aria-label={label}
           value={draft ?? String(value)}
           onChange={(e) => setDraft(e.target.value)}
+          // A NUMBER PAD, NOT A QWERTY KEYBOARD -- a player marking damage
+          // does this on a PHONE, at a table, mid-fight. `type="text"` stays
+          // (not `type="number"`): its spinner arrows are almost certainly
+          // why text was chosen here, and `inputMode` gets the keyboard
+          // right without bringing them along.
+          inputMode="numeric"
+          pattern="[0-9]*"
           className="w-16 rounded-md bg-overlay px-2 py-1 text-ui text-ink"
         />
         {draft !== null &&
@@ -257,12 +278,22 @@ function Conditions({
           aria-label="add condition"
           value={adding}
           placeholder="add…"
+          maxLength={CONDITION_MAX_LEN}
           onChange={(e) => setAdding(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && adding.trim()) {
-              onChange([...conditions, adding.trim().toLowerCase()])
-              setAdding('')
-            }
+            if (e.key !== 'Enter' || !adding.trim()) return
+            const next = adding.trim().toLowerCase()
+            setAdding('')
+            // DEDUPE ON ADD, CASE-INSENSITIVELY. Adding a condition already
+            // on the sheet is a no-op, not a second row -- QA finding 8:
+            // three "poisoned" chips shared one React key (15 console
+            // errors) and clicking ONE `×` removed all three, because
+            // removal filters by value and value-based removal is only
+            // safe once every value on the sheet is unique. The backend's
+            // `characters._clean` dedupes too, in case a second client or a
+            // hand-built request ever bypasses this room.
+            if (conditions.some((c) => c.toLowerCase() === next)) return
+            onChange([...conditions, next])
           }}
           className="w-24 rounded-md bg-overlay px-2 py-1 text-ui text-ink"
         />
@@ -351,6 +382,8 @@ function Mint({ campaign, onMade }: { campaign: string; onMade: () => void }) {
         aria-label="max HP"
         value={hpMax}
         onChange={(e) => setHpMax(e.target.value)}
+        inputMode="numeric"
+        pattern="[0-9]*"
         className="mt-1 w-24 rounded-md bg-overlay px-2 py-1 text-ui text-ink"
       />
       <button

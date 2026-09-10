@@ -216,4 +216,36 @@ describe('the Party room, forking on the seat', () => {
     await waitFor(() => expect(screen.getByText('Vex')).toBeTruthy())
     expect(screen.queryByRole('button', { name: 'save' })).toBeNull()
   })
+
+  // FINDING 4: the DM's own roster truncated `qa.mail@example.com` to
+  // `qa.mail` -- true FOR A PLAYER, because the server already shapes the
+  // value first, but the server hands the DM the real address on purpose,
+  // and two players sharing a local part at different domains became
+  // indistinguishable on the one screen where the DM most needs to tell
+  // them apart. `atTable` stays for `TableParty`; `DmParty` must not call it.
+  it("the DM's own roster shows the real address, never truncated to a local part", async () => {
+    vi.resetModules()
+    vi.doMock('@/lib/role', () => ({ useRuns: () => true }))
+    const before = characterRows[0].player
+    characterRows[0].player = 'qa.mail@example.com'
+    try {
+      const { default: Page } = await import('@/app/c/[campaign]/party/page')
+      render(<Page />)
+      await waitFor(() => expect(screen.getByText('Vex')).toBeTruthy())
+      expect(screen.getByText('qa.mail@example.com')).toBeTruthy()
+      expect(screen.queryByText('qa.mail')).toBeNull()
+    } finally {
+      characterRows[0].player = before
+    }
+  })
+
+  it("the DM's inline HP mark gets a number pad too", async () => {
+    vi.resetModules()
+    vi.doMock('@/lib/role', () => ({ useRuns: () => true }))
+    const { default: Page } = await import('@/app/c/[campaign]/party/page')
+    render(<Page />)
+    await waitFor(() => expect(screen.getByText('Vex')).toBeTruthy())
+    const row = screen.getByText('Vex').closest('li')!
+    expect(within(row).getByLabelText('hit points').getAttribute('inputmode')).toBe('numeric')
+  })
 })

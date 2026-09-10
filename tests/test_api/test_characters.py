@@ -147,6 +147,22 @@ def test_an_unknown_character_is_a_404_and_a_nameless_one_a_400(table):
     assert _mint(client, name="Vex", hp_max=0).status_code == 400
 
 
+@pytest.mark.neo4j
+def test_a_duplicate_name_gets_a_message_a_player_can_act_on(table):
+    """Item 6: the 400 a player sees for a taken name must name the
+    character, not the `hb:<slug>:<name-slug>` minting scheme, and must not
+    tell them to delete anything -- there is no character deletion anywhere
+    in this product."""
+    client = TestClient(app)
+    assert _mint(client, name="Vex").status_code == 200
+    dup = _mint(client, name="Vex")
+    assert dup.status_code == 400
+    detail = dup.json()["detail"]
+    assert "Vex" in detail
+    assert f"hb:{SLUG}:" not in detail
+    assert "delete" not in detail.lower()
+
+
 # ---------------------------------------------------- choosing and writing
 
 

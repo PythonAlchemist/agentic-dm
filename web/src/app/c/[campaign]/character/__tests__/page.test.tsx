@@ -148,4 +148,85 @@ describe('the Character room', () => {
     await waitFor(() => expect(tableAPI.writeVitals).toHaveBeenCalledWith(
       'p13-home', 'hb:p13-home:vex', { hp_current: 12 }))
   })
+
+  it('numeric fields get a number pad, not a QWERTY keyboard', async () => {
+    render(<CharacterPage />)
+    await waitFor(() => expect(screen.getByText('Vex')).toBeTruthy())
+    for (const label of ['current HP', 'max HP', 'temp HP', 'hit dice left',
+                         'death saves ✓', 'death saves ✗']) {
+      expect(screen.getByLabelText(label).getAttribute('inputmode')).toBe('numeric')
+    }
+  })
+
+  // FINDING 7: the H1 said "Vex" and the switcher, one line over, said
+  // "Vex" again beside it -- the same name twice within one line of sight.
+  it('the switcher shows only the alternatives, not the active character again', async () => {
+    rows = [row(), row({ id: 'hb:p13-home:mira', name: 'Mira', active: false })]
+    render(<CharacterPage />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Mira' })).toBeTruthy())
+    // "Vex" appears once -- the H1 -- and never again as a plain span
+    // beside the switcher's "Mira" button.
+    expect(screen.getAllByText('Vex')).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Vex' })).toBeNull()
+  })
+
+  // FINDING 5: after the DM marked damage, a player saw the raw stamp
+  // ("2026-09-10T15:58:29.732743+00:00") in the one sentence the whole
+  // DM-may-move-your-numbers decision obliges the room to show.
+  it('says who last changed the numbers in words, not a raw ISO stamp', async () => {
+    opened = full({ by: 'the-dm', by_me: false, at: '2026-09-10T15:58:29.732743+00:00' })
+    render(<CharacterPage />)
+    const line = await screen.findByText(/last changed by the-dm/i)
+    expect(line.textContent).not.toMatch(/\d{4}-\d{2}-\d{2}T/)
+    // The exact instant survives, one hover away.
+    expect(line.getAttribute('title')).toBe('2026-09-10T15:58:29.732743+00:00')
+  })
+
+  describe('conditions', () => {
+    it('adding a condition already present is a no-op, not a second row', async () => {
+      opened = full({ vitals: vitals({ conditions: ['poisoned'] }) })
+      render(<CharacterPage />)
+      await waitFor(() => expect(screen.getByText('poisoned')).toBeTruthy())
+      fireEvent.change(screen.getByLabelText('add condition'), { target: { value: 'poisoned' } })
+      fireEvent.keyDown(screen.getByLabelText('add condition'), { key: 'Enter' })
+      // Still exactly one chip, and no write was ever sent for the no-op.
+      expect(screen.getAllByText('poisoned')).toHaveLength(1)
+      expect(tableAPI.writeVitals).not.toHaveBeenCalled()
+    })
+
+    it('a differently-cased duplicate does not create a second row either', async () => {
+      opened = full({ vitals: vitals({ conditions: ['poisoned'] }) })
+      render(<CharacterPage />)
+      await waitFor(() => expect(screen.getByText('poisoned')).toBeTruthy())
+      fireEvent.change(screen.getByLabelText('add condition'), { target: { value: 'POISONED' } })
+      fireEvent.keyDown(screen.getByLabelText('add condition'), { key: 'Enter' })
+      expect(screen.getAllByText('poisoned')).toHaveLength(1)
+      expect(tableAPI.writeVitals).not.toHaveBeenCalled()
+    })
+
+    it('adding a genuinely new condition writes the full list once', async () => {
+      opened = full({ vitals: vitals({ conditions: ['poisoned'] }) })
+      render(<CharacterPage />)
+      await waitFor(() => expect(screen.getByText('poisoned')).toBeTruthy())
+      fireEvent.change(screen.getByLabelText('add condition'), { target: { value: 'Prone' } })
+      fireEvent.keyDown(screen.getByLabelText('add condition'), { key: 'Enter' })
+      await waitFor(() => expect(tableAPI.writeVitals).toHaveBeenCalledWith(
+        'p13-home', 'hb:p13-home:vex', { conditions: ['poisoned', 'prone'] }))
+    })
+
+    it('removing one condition removes exactly one, leaving the rest', async () => {
+      opened = full({ vitals: vitals({ conditions: ['poisoned', 'prone', 'concentrating'] }) })
+      render(<CharacterPage />)
+      await waitFor(() => expect(screen.getByText('prone')).toBeTruthy())
+      fireEvent.click(screen.getByLabelText('clear prone'))
+      await waitFor(() => expect(tableAPI.writeVitals).toHaveBeenCalledWith(
+        'p13-home', 'hb:p13-home:vex', { conditions: ['poisoned', 'concentrating'] }))
+    })
+
+    it('caps how long a condition can be typed', async () => {
+      render(<CharacterPage />)
+      await waitFor(() => expect(screen.getByText('Vex')).toBeTruthy())
+      expect(screen.getByLabelText('add condition').getAttribute('maxlength')).toBe('24')
+    })
+  })
 })

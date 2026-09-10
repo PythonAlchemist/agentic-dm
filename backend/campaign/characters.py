@@ -38,6 +38,12 @@ WRITABLE = frozenset({
     "saves_ok", "saves_fail", "conditions", "notes",
 })
 
+#: A condition renders as an inline chip beside its siblings. Unbounded text
+#: was accepted and persisted (a 60-character run was seen live) and breaks
+#: that row on a phone, which is the players' device -- the same reasoning
+#: that ranges death saves and floors `hp_max` applies here.
+CONDITION_MAX_LEN = 24
+
 #: SCOPED BY `campaign`, to agree with what `create`'s message claims. The
 #: id is a `mint_id(slug, ...)`, so today it already encodes the campaign and
 #: no id could collide across two tables -- but a check that reads narrower
@@ -123,9 +129,18 @@ def create(tx, *, slug: str, player: str, name: str, hp_max: int,
         raise ValueError("a character needs at least 1 hit point to exist")
     pc_id = mint_id(slug, slugify(name))
     if tx.run(EXISTS, {"id": pc_id, "slug": slug}).single()["n"]:
+        # SPEAKS IN NAMES, NOT IN `pc_id` -- a player typed a NAME, never the
+        # `hb:<slug>:<name-slug>` minting scheme, and has no use for it. Nor
+        # does it offer "delete the existing one first": `homebrew.py`'s
+        # `AlreadyStored` says that correctly for the DM's homebrew content,
+        # which really can be deleted, but a player character never can be
+        # (no route, no button, by design) -- so the same sentence copied
+        # onto this path told a player to go looking for a control that does
+        # not exist. The only actionable advice left is the one that is
+        # actually true: pick a different name.
         raise ValueError(
-            f"{pc_id} already exists in this campaign. Rename it, or delete "
-            "the existing one first -- nothing was written.")
+            f"{name!r} is already a character in this campaign -- "
+            "try a different name.")
     row = tx.run(CREATE, {"slug": slug, "player": player, "id": pc_id,
                           "name": name, "hp_max": hp_max,
                           "by": by, "at": at}).single()
@@ -169,10 +184,33 @@ def _clean(fields: dict) -> dict:
     #: two places and enforced in only one.
     if "hp_max" in fields and fields["hp_max"] < 1:
         raise ValueError("a character needs at least 1 hit point to exist")
-    if "conditions" in fields and not (
-            isinstance(fields["conditions"], list)
-            and all(isinstance(c, str) for c in fields["conditions"])):
-        raise ValueError("conditions is a list of words")
+    if "conditions" in fields:
+        if not (isinstance(fields["conditions"], list)
+                and all(isinstance(c, str) for c in fields["conditions"])):
+            raise ValueError("conditions is a list of words")
+        too_long = [c for c in fields["conditions"] if len(c) > CONDITION_MAX_LEN]
+        if too_long:
+            raise ValueError(
+                f"a condition is at most {CONDITION_MAX_LEN} characters: "
+                f"{too_long[0]!r}")
+        # DEDUPE HERE, NOT ONLY IN THE CLIENT. The room sends the whole list
+        # on every write (`[...conditions, added]`, never an append), so this
+        # is the one place that sees exactly what is about to be stored --
+        # whether it came from that room, a second client, or a hand-built
+        # request. Case-INSENSITIVE, because the bug this closes was never
+        # "identical strings twice": the UI already lowercases on add, so
+        # every duplicate seen live was already byte-identical, and a client
+        # that skipped that step would produce "POISONED" beside "poisoned"
+        # -- two spellings of one fact. First occurrence wins, order kept,
+        # so re-sending an existing list is a true no-op.
+        seen: set[str] = set()
+        deduped = []
+        for c in fields["conditions"]:
+            key = c.strip().lower()
+            if key and key not in seen:
+                seen.add(key)
+                deduped.append(c)
+        fields["conditions"] = deduped
     if "notes" in fields and not isinstance(fields["notes"], str):
         raise ValueError("notes is text")
     return fields

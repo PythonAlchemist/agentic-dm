@@ -186,6 +186,63 @@ def test_an_unseated_player_and_a_duplicate_name_both_refuse(table):
 
 
 @pytest.mark.neo4j
+def test_the_duplicate_name_refusal_speaks_in_names_not_ids(table):
+    """Item 6: a player typed a NAME and has no use for the internal
+    `hb:<slug>:<name-slug>` minting scheme, and there is no character
+    deletion anywhere in this product -- so the message must name the
+    character, not the id, and must not tell anyone to delete anything."""
+    with neo4j_session() as s:
+        _mint(s, name="Vex of the Coast")
+        with pytest.raises(ValueError) as bad:
+            _mint(s, name="Vex of the Coast")
+    message = str(bad.value)
+    assert "Vex of the Coast" in message
+    assert f"hb:{SLUG}:" not in message
+    assert "delete" not in message.lower()
+
+
+@pytest.mark.neo4j
+def test_write_state_dedupes_conditions_on_add(table):
+    """Item 1: adding a condition already present is a no-op, not a second
+    row -- mutation-verified by deleting the dedupe loop's `if key not in
+    seen` guard, which turns this assertion into a two-element list."""
+    with neo4j_session() as s:
+        made = _mint(s)
+        got = s.execute_write(lambda tx: characters.write_state(
+            tx, slug=SLUG, pc=made["id"],
+            fields={"conditions": ["poisoned", "poisoned"]},
+            by="kira", at="2026-09-10T00:00:00+00:00"))
+        assert got["vitals"]["conditions"] == ["poisoned"]
+
+
+@pytest.mark.neo4j
+def test_write_state_dedupes_conditions_case_insensitively(table):
+    """A differently-cased duplicate is still the same condition -- the
+    worst combination the QA session found was code that normalizes case on
+    one path and then stores a duplicate anyway."""
+    with neo4j_session() as s:
+        made = _mint(s)
+        got = s.execute_write(lambda tx: characters.write_state(
+            tx, slug=SLUG, pc=made["id"],
+            fields={"conditions": ["poisoned", "POISONED", "Prone"]},
+            by="kira", at="2026-09-10T00:00:00+00:00"))
+        assert got["vitals"]["conditions"] == ["poisoned", "Prone"]
+
+
+@pytest.mark.neo4j
+def test_write_state_caps_condition_length(table):
+    """Item 2: a condition renders as an inline chip; an unbounded string
+    breaks that row on a phone."""
+    with neo4j_session() as s:
+        made = _mint(s)
+        with pytest.raises(ValueError, match="at most"):
+            s.execute_write(lambda tx: characters.write_state(
+                tx, slug=SLUG, pc=made["id"],
+                fields={"conditions": ["a" * 60]},
+                by="kira", at="2026-09-10T00:00:00+00:00"))
+
+
+@pytest.mark.neo4j
 def test_delete_campaign_sweeps_the_vitals(table):
     from backend.campaign import store
 

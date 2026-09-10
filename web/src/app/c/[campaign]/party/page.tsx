@@ -117,7 +117,14 @@ function DmParty({ campaign }: { campaign: string }) {
                 className={`flex h-11 items-center gap-3 rounded-md px-2 ${CHROME.row}`}
               >
                 <span className="text-ui text-ink">{c.name}</span>
-                <span className="text-label text-ink-faint">{atTable(c.player)}</span>
+                {/* RAW, NOT `atTable` -- the DM's own roster. The server
+                    deliberately hands the DM (`as_dm` in `_shaped`) the real
+                    `c.player`, unlike a non-DM's shaped-down local part, so
+                    the DM can tell two people apart who happen to share a
+                    local part at different domains. Truncating it here threw
+                    that fact away -- see `atTable`'s own docstring below,
+                    which is why it is never called from this fork. */}
+                <span className="text-label text-ink-faint">{c.player}</span>
                 <span className="ml-auto flex shrink-0 items-center gap-2">
                   <HpMark
                     value={c.vitals.hp_current}
@@ -662,6 +669,10 @@ function HpMark({
         aria-label="hit points"
         value={draft ?? String(value)}
         onChange={(e) => setDraft(e.target.value)}
+        // See `character/page.tsx`'s `NumberTile`: a number pad, not a
+        // QWERTY keyboard, for the DM marking damage on a phone mid-fight.
+        inputMode="numeric"
+        pattern="[0-9]*"
         className="w-12 rounded-md bg-overlay px-1 py-0.5 text-right text-ui text-ink"
       />
       <span className="text-label text-ink-faint">/ {max} HP</span>
@@ -696,7 +707,18 @@ function HpMark({
  *  `/seats` NOW DERIVES THE DISPLAY NAME SERVER-SIDE for non-DM seats
  *  (`_seat_name` in `table.py`), so the address never reaches this screen in
  *  the first place. `atTable` remains as defence in depth -- and is a no-op
- *  on the local part it now receives. */
+ *  on the local part it now receives.
+ *
+ *  CALLED ONLY FROM `TableParty`, NEVER FROM `DmParty`. That "no-op" claim is
+ *  true for a player, because the server shapes their value first -- it was
+ *  NOT true of `DmParty`'s own roster, which the server deliberately hands
+ *  the real, unshaped address (`as_dm` in `_shaped`), because the DM is the
+ *  one person entitled to tell two same-local-part players apart. Calling
+ *  this function there truncated that real address right back down to a
+ *  local part, live: `qa.mail@example.com` rendered as `qa.mail` on the DM's
+ *  own screen (QA finding 4) -- a no-op for the reader this function was
+ *  written for, and silent data loss for the one caller that fed it
+ *  something else. `DmParty` renders `c.player` raw instead. */
 function atTable(reader: string): string {
   const at = reader.indexOf('@')
   return at === -1 ? reader : reader.slice(0, at)
