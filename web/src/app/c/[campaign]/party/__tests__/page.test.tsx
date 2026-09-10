@@ -86,10 +86,19 @@ describe('the Party room, for a player', () => {
   it('groups characters under the seat that plays them, with hit points', async () => {
     render(<PartyPage />)
     await waitFor(() => expect(screen.getByText('Vex')).toBeTruthy())
+    // RELATIONAL, NOT GLOBAL: both of kira's characters must be found
+    // WITHIN kira's own seat row, not merely somewhere on the page --
+    // `getByText` alone would still pass with every character grouped
+    // under the wrong seat (mutation-verified: flipping `page.tsx`'s
+    // `atTable(c.player) === atTable(seat.reader)` to `!==` puts Vex and
+    // Mira under chris instead, and a purely global assertion never
+    // notices).
+    const kiraRow = screen.getByText('kira').closest('li')!
     // TWO CHARACTERS, ONE SEAT: both appear (spec §9).
-    expect(screen.getByText('Mira')).toBeTruthy()
-    expect(screen.getByText('20 / 27 HP')).toBeTruthy()
-    expect(screen.getByText('9 / 9 HP')).toBeTruthy()
+    expect(within(kiraRow).getByText('Mira')).toBeTruthy()
+    expect(within(kiraRow).getByText('Vex')).toBeTruthy()
+    expect(within(kiraRow).getByText('20 / 27 HP')).toBeTruthy()
+    expect(within(kiraRow).getByText('9 / 9 HP')).toBeTruthy()
     // THE PLAYER GETS NO EDITOR. Hit points are read-only numbers here --
     // the DM's `HpMark` input and its save button belong only to `DmParty`.
     expect(screen.queryByLabelText('hit points')).toBeNull()
@@ -99,6 +108,11 @@ describe('the Party room, for a player', () => {
   it('still names a seat with no character as a bare seat', async () => {
     render(<PartyPage />)
     await waitFor(() => expect(screen.getByText('chris')).toBeTruthy())
+    // BARE MEANS BARE: chris plays nothing, so neither of kira's
+    // characters -- who both exist on the page -- may appear in his row.
+    const chrisRow = screen.getByText('chris').closest('li')!
+    expect(within(chrisRow).queryByText('Vex')).toBeNull()
+    expect(within(chrisRow).queryByText('Mira')).toBeNull()
   })
 
   // FIX ROUND 2: the round-1 version of this test clicked "give" and picked

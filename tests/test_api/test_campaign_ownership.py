@@ -8,11 +8,15 @@ only built to do authentication for.
 """
 
 import ast
+import contextlib
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 
+from backend.api.routes import table
 from backend.campaign.ownership import may_write
 
 #: EVERY ROUTER THAT WRITES TO A TABLE, swept as one.
@@ -90,15 +94,26 @@ OWNERSHIP_CHECKS = frozenset({"guard", "dm_only", "_may_move", "may_touch",
 #: is no `reader` field in its body to forge. An entry added here without that
 #: property is a hole, so the list stays short and every addition is argued.
 #:
-#: `choose_active_character` NARROWS THE SAME WAY. `characters.SET_ACTIVE`'s
-#: own MATCH keys on `(:Player {reader:$reader})` first, so the write can only
-#: ever re-point an edge the CALLER already holds; naming another seat's `pc`
-#: matches nothing and 403s rather than clearing anything. There is no
-#: `reader` field in the body to forge, so this is `answer_sitting`'s shape,
-#: not `create_character`'s -- unlike `create_character` (which reaches
-#: another seat through `player` and needs the real `_may_mint`/`dm_only`
-#: check in `OWNERSHIP_CHECKS`), this route can NEVER touch another seat's
-#: data no matter what the body says.
+#: `choose_active_character` NARROWS THE SAME WAY, WITH ONE NAMED EXCEPTION.
+#: `characters.SET_ACTIVE`'s own MATCH keys on `(:Player {reader:$reader})`
+#: first, so the write can only ever re-point an edge the CALLER already
+#: holds; naming another seat's `pc` matches nothing and 403s rather than
+#: clearing anything. THE EXCEPTION: on the open deployment (`auth.gated()`
+#: false), `table.py:1300`'s `reader = request.player` takes the seat FROM
+#: THE BODY -- there genuinely is a `reader` field to forge there, and this
+#: route is not `answer_sitting`'s shape on that path. It stays in this list
+#: anyway because forging it escalates nothing: `gated()` false means there is
+#: no authentication boundary at all on that deployment, the same ruling
+#: `guard`, `dm_only` and `_at_this_table` each make about the identical
+#: shape, so "keyed to the reader the gate identified" reads as "keyed to
+#: THE ONLY READER THERE IS TO BE, gate or body" on that one deployment shape.
+#: On a GATED deployment the body is never consulted (`ReaderGate` has
+#: already put a real `reader` on the request before this route runs), so
+#: the ordinary case is exactly the shape described above -- unlike
+#: `create_character` (which reaches another seat through `player` on EVERY
+#: deployment shape and needs the real `_may_mint`/`dm_only` check in
+#: `OWNERSHIP_CHECKS`), this route can never touch another seat's data on a
+#: deployment where the field it reads could name one.
 #:
 #: `write_character_state` DOES NOT BELONG HERE, DELIBERATELY. Its body names
 #: the TARGET character in `pc`, and a DM is meant to be able to write another
@@ -177,61 +192,70 @@ class TestEveryWriteRouteIsGuarded:
             "is now unguarded, and the sweep above cannot see that"
         )
 
-    def test_may_mint_still_asks_the_ownership_question(self):
+    def test_may_mint_still_asks_the_ownership_question(self, monkeypatch):
         """`_may_mint` is a fourth door beside `guard`, `dm_only` and
         `_may_move`: minting your own seat needs no ownership claim at all,
         so its fast path is a plain identity comparison -- naming ANOTHER
         seat is the part that must be a real check, and that part falls
-        through to `dm_only`. Gut that fall-through and a player could mint
-        a character under any seat at the table while the sweep above stays
-        green, because it only asks whether the NAME `_may_mint` appears in
-        the route -- the same blind spot `_may_move`'s earning test closes
-        for `guard`.
-        """
-        tree = ast.parse(
-            Path("backend/api/routes/table.py").read_text(encoding="utf-8"))
-        bodies = [
-            node for node in ast.walk(tree)
-            if isinstance(node, ast.FunctionDef) and node.name == "_may_mint"
-        ]
-        assert len(bodies) == 1, "_may_mint is named in OWNERSHIP_CHECKS but not defined"
-        calls = {
-            n.func.id for n in ast.walk(bodies[0])
-            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
-        }
-        assert "dm_only" in calls, (
-            "_may_mint no longer falls through to dm_only -- a player could "
-            "mint a character under any seat while the sweep above stays "
-            "green")
+        through to `dm_only`.
 
-    def test_may_write_vitals_still_asks_the_ownership_question(self):
+        EXECUTED, NOT PARSED. An earlier version of this test asked whether
+        the NAME `dm_only` appeared anywhere in the body via `ast.walk` --
+        which a mutation review caught: conditioning the fall-through out
+        (`if seat_for and seat_for != reader` -> `if False and seat_for and
+        ...`) leaves `dm_only` lexically present, walked into by `ast.walk`
+        regardless of whether the branch can ever run, and the old assertion
+        none the wiser. `dm_only` is monkeypatched here to a spy that always
+        refuses, so the only way this test passes is for `_may_mint` to
+        actually REACH it at runtime for another seat -- gut the
+        fall-through by any means (delete the line, neuter the condition,
+        swap the branch) and the spy is never called, `_may_mint` returns
+        the reader instead of raising, and this goes red.
+        """
+        called = []
+
+        def fake_dm_only(http, campaign, why=""):
+            called.append(why)
+            raise HTTPException(status_code=403, detail=why)
+
+        monkeypatch.setattr(table, "dm_only", fake_dm_only)
+        http = SimpleNamespace(scope={"reader": "kira"})
+        with pytest.raises(HTTPException) as exc:
+            table._may_mint(http, "some-camp", "brannock")
+        assert exc.value.status_code == 403
+        assert called, (
+            "_may_mint no longer falls through to dm_only for another "
+            "seat -- a player could mint a character under any seat")
+
+    def test_may_write_vitals_still_asks_the_ownership_question(self, monkeypatch):
         """`_may_write_vitals` is a fifth door, and the one with no fast
         identity path and no fall-through to `guard` or `dm_only` at all:
         the DM's power here is a role check against THIS CHARACTER's own
         owner (`characters.player_of`) and this table's seating
-        (`player.audience`), never a claim on the campaign. Hollow this out
-        to always admit the caller and any seated player could rewrite
-        another player's hit points while the sweep above stays green,
-        because it only asks whether the NAME `_may_write_vitals` appears in
-        the route -- the same blind spot `_may_mint`'s earning test closes
-        for `dm_only`.
+        (`player.audience`), never a claim on the campaign.
+
+        EXECUTED, NOT PARSED. An earlier version of this test asked whether
+        the NAMES `audience` and `player_of` appeared anywhere in the body
+        -- a mutation review caught that deleting the entire `if not as_dm
+        and reader != owner: raise ...` block, while leaving both calls in
+        place to compute `as_dm` and `owner`, throws their results away and
+        leaves this test green. Both collaborators are monkeypatched here to
+        answer "a seated player, not the character's owner" -- the one
+        combination this door exists to refuse -- so the only way this test
+        passes is for `_may_write_vitals` to actually RAISE on it. Gut the
+        refusal by any means and nothing raises, `pytest.raises` fails to
+        see its exception, and this goes red.
         """
-        tree = ast.parse(
-            Path("backend/api/routes/table.py").read_text(encoding="utf-8"))
-        bodies = [
-            node for node in ast.walk(tree)
-            if isinstance(node, ast.FunctionDef)
-            and node.name == "_may_write_vitals"
-        ]
-        assert len(bodies) == 1, (
-            "_may_write_vitals is named in OWNERSHIP_CHECKS but not defined")
-        names = {
-            n.attr for n in ast.walk(bodies[0]) if isinstance(n, ast.Attribute)
-        }
-        assert {"audience", "player_of"} <= names, (
-            "_may_write_vitals no longer checks player.audience and "
-            "characters.player_of -- the sweep cannot see that it still "
-            "refuses a mismatched writer")
+        monkeypatch.setattr(table, "read_only_session",
+                            lambda: contextlib.nullcontext(SimpleNamespace()))
+        monkeypatch.setattr(table.player, "audience",
+                            lambda session, *, slug, reader: table.player.PLAYER)
+        monkeypatch.setattr(table.characters, "player_of",
+                            lambda session, *, slug, pc: "brannock")
+        http = SimpleNamespace(scope={"reader": "kira"})
+        with pytest.raises(HTTPException) as exc:
+            table._may_write_vitals(http, "some-camp", "hb:some-camp:bran")
+        assert exc.value.status_code == 403
 
     def test_may_touch_still_asks_the_ownership_question(self):
         """`may_touch` is in OWNERSHIP_CHECKS only because its body applies
@@ -467,25 +491,28 @@ class TestEveryRouteThatCanAskActuallyDoes:
             "_for_player no longer calls _reader -- the sweep cannot see "
             "that through the routes that call it")
 
-    def test_at_this_table_still_asks_who_is_calling(self):
+    def test_at_this_table_still_asks_who_is_calling(self, monkeypatch):
         """`_at_this_table` is in `CALLER_CHECKS` only because its body calls
-        `_reader` and refuses a reader with no claim on the table. Hollow it
-        out and the character reads go unguarded while the sweep stays
-        green."""
-        tree = ast.parse(
-            Path("backend/api/routes/table.py").read_text(encoding="utf-8"))
-        bodies = [
-            node for node in ast.walk(tree)
-            if isinstance(node, ast.FunctionDef) and node.name == "_at_this_table"
-        ]
-        assert len(bodies) == 1, "_at_this_table is named in CALLER_CHECKS but not defined"
-        calls = {
-            n.func.id for n in ast.walk(bodies[0])
-            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
-        }
-        assert "_reader" in calls, (
-            "_at_this_table no longer calls _reader -- the sweep cannot see "
-            "through the routes that call it")
+        `_reader` and refuses a reader with no claim on the table.
+
+        EXECUTED, NOT PARSED. An earlier version of this test asked only
+        whether the NAME `_reader` appeared in the body -- true before and
+        after deleting the `403` raise entirely, which a mutation review
+        caught (that raise is the whole refusal; `_reader` being called says
+        nothing about what happens with its answer). `roles.tables_for` is
+        monkeypatched to say this reader belongs at no table at all, so the
+        only way this test passes is for `_at_this_table` to actually RAISE
+        on a reader with no claim here. Delete the raise and nothing does,
+        `pytest.raises` fails to see its exception, and this goes red.
+        """
+        monkeypatch.setattr(table, "read_only_session",
+                            lambda: contextlib.nullcontext(SimpleNamespace()))
+        monkeypatch.setattr(table.roles, "tables_for",
+                            lambda session, *, reader: frozenset())
+        http = SimpleNamespace(scope={"reader": "stranger"})
+        with pytest.raises(HTTPException) as exc:
+            table._at_this_table(http, "some-camp")
+        assert exc.value.status_code == 403
 
     def test_the_caller_check_exemptions_still_exist(self):
         # THE EMPTY CASE FIRST, because `set() <= names` is True and this

@@ -28,6 +28,9 @@ function full(over: Partial<CharacterOne> = {}): CharacterOne {
 
 let rows: CharacterRow[] = []
 let opened: CharacterOne = full()
+let who: { reader: string; role: string; identified: boolean } = {
+  reader: 'kira', role: 'player', identified: true,
+}
 
 vi.mock('next/navigation', () => ({ useParams: () => ({ campaign: 'p13-home' }) }))
 vi.mock('@/components/product/Shell', () => ({
@@ -40,6 +43,7 @@ vi.mock('@/lib/api', () => ({
     createCharacter: vi.fn(async () => ({ id: 'x', name: 'x', active: true })),
     chooseCharacter: vi.fn(async () => ({ id: 'x', name: 'x' })),
     writeVitals: vi.fn(async () => ({ vitals: vitals() })),
+    whoami: async () => who,
   },
 }))
 
@@ -51,6 +55,7 @@ describe('the Character room', () => {
     vi.clearAllMocks()
     rows = [row()]
     opened = full()
+    who = { reader: 'kira', role: 'player', identified: true }
   })
 
   it('shows the active character and its hit points', async () => {
@@ -105,6 +110,34 @@ describe('the Character room', () => {
     fireEvent.click(screen.getByRole('button', { name: /make your character/i }))
     await waitFor(() => expect(tableAPI.createCharacter).toHaveBeenCalledWith(
       'p13-home', 'Mira', 9))
+  })
+
+  it('tells an unseated DM the truth instead of a door that 400s', async () => {
+    rows = []
+    who = { reader: 'the-dm', role: 'dm', identified: true }
+    render(<CharacterPage />)
+    await waitFor(() =>
+      expect(screen.getByText(/you run this table/i)).toBeTruthy())
+    expect(screen.queryByRole('button', { name: /make your character/i })).toBeNull()
+    expect(screen.getByRole('link', { name: /party room/i })).toBeTruthy()
+  })
+
+  it('still offers the mint door to a DM who genuinely has a seat', async () => {
+    rows = []
+    who = { reader: 'the-dm', role: 'player', identified: true }
+    render(<CharacterPage />)
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /make your character/i })).toBeTruthy())
+    expect(screen.queryByText(/you run this table/i)).toBeNull()
+  })
+
+  it('still offers the mint door to the open deployment\'s one unidentified reader', async () => {
+    rows = []
+    who = { reader: '', role: '', identified: false }
+    render(<CharacterPage />)
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /make your character/i })).toBeTruthy())
+    expect(screen.queryByText(/you run this table/i)).toBeNull()
   })
 
   it('writes a vitals change through the API', async () => {

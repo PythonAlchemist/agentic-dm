@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
 import { useParams } from 'next/navigation'
 
@@ -24,6 +25,23 @@ import { CHROME } from '@/lib/palette'
  * table plays two characters; everyone else would get a one-button control
  * that does nothing. Switching is own-seat-only on the server, so only
  * `mine` rows are offered.
+ *
+ * AN IDENTIFIED DM WITHOUT A SEAT NEVER SEES THE MINT DOOR. The campaign
+ * owner is the DM by construction and unseated by construction (spec §6,
+ * `roles.role_of`'s "the owner is the DM without being seated") --
+ * `characters.create`'s `CREATE` query MATCHes a `:Player` node for the
+ * named seat, and an unseated DM has none, so their own "make a character"
+ * 400s every time (`_may_mint`'s "no seat for … at table …"). Rather than
+ * offer a control that always fails, this room tells that DM the true
+ * thing instead: their table's numbers live in the Party room. `whoami`,
+ * NOT `useRuns` -- `useRuns` also answers `true` for the open deployment's
+ * one unidentified local person (deliberately, elsewhere: `!identified`
+ * reads as "runs the table" there too), and THAT reader's own mint is not
+ * broken this way, so folding them into the same message would hide a
+ * working door instead of an always-failing one. A DM who has ALSO been
+ * given an explicit seat (`role_of` then answers with the SEAT's role, not
+ * the ownership fallback) is not "identified dm" here and gets the normal
+ * room, because their mint genuinely works.
  */
 export default function CharacterPage() {
   const params = useParams<{ campaign: string }>()
@@ -32,6 +50,15 @@ export default function CharacterPage() {
   const [mine, setMine] = useState<CharacterRow[] | null>(null)
   const [one, setOne] = useState<CharacterOne | null>(null)
   const [failed, setFailed] = useState('')
+  const [dmWithoutSeat, setDmWithoutSeat] = useState<boolean | null>(null)
+
+  useEffect(() => {
+    if (!campaign) return
+    tableAPI
+      .whoami(campaign)
+      .then((who) => setDmWithoutSeat(who.identified && who.role === 'dm'))
+      .catch(() => setDmWithoutSeat(false))
+  }, [campaign])
 
   const load = useCallback(() => {
     tableAPI
@@ -71,7 +98,12 @@ export default function CharacterPage() {
       <div className="mx-auto max-w-3xl px-6 py-12">
         {failed && <p className="mb-3 text-meta text-ink-dim">⚠ {failed}</p>}
 
-        {mine !== null && mine.length === 0 && <Mint campaign={campaign} onMade={load} />}
+        {mine !== null && mine.length === 0 && dmWithoutSeat === true && (
+          <RunsTheTable campaign={campaign} />
+        )}
+        {mine !== null && mine.length === 0 && dmWithoutSeat === false && (
+          <Mint campaign={campaign} onMade={load} />
+        )}
 
         {one && (
           <>
@@ -263,6 +295,27 @@ function Notes({ notes, onSave }: { notes: string; onSave: (text: string) => voi
         </button>
       )}
     </section>
+  )
+}
+
+/** What an unseated DM gets instead of a door that always 400s. TRUE, not
+ *  just quiet: the Party room is where this table's numbers actually live
+ *  for a DM, marked inline on every character's row (spec §4's "the DM's
+ *  pen"), so this points there rather than merely saying no. */
+function RunsTheTable({ campaign }: { campaign: string }) {
+  return (
+    <div className="max-w-sm">
+      <h1 className="text-title font-medium text-ink">You run this table</h1>
+      <p className="mt-1 text-ui text-ink-dim">
+        This room holds a player&apos;s own character. Yours would need a seat
+        at this table, and running it does not seat you at it -- mark hit
+        points for anyone here from the{' '}
+        <Link href={`/c/${campaign}/party`} className="text-ink hover:text-chrome">
+          Party room
+        </Link>{' '}
+        instead.
+      </p>
+    </div>
   )
 }
 

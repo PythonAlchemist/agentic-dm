@@ -1187,21 +1187,24 @@ def _shaped(row: dict, *, reader: str, as_dm: bool) -> dict:
     administering seats needs them.
     """
     shaped = dict(row)
-    shaped["mine"] = bool(reader) and row["player"] == reader
+    # AN EMPTY READER MATCHING AN EMPTY SEAT OR STAMP IS THE OPEN DEPLOYMENT
+    # SEEING ITS OWN CHARACTER. `reader` is `""` there for every request (see
+    # `/character/active`'s docstring), and a character minted with no seat
+    # named gets `player == ""` (`_may_mint`'s `seat_for = request.player or
+    # reader`), an unstamped write stamps `by` with that same `""` -- so the
+    # single local person's own character, and their own damage, compared
+    # `"" == ""` under a `bool(reader) and` guard on EITHER field. That
+    # guard short-circuited to False before the comparison ever ran, so
+    # `mine` was always False and `by_me` always False for that person: the
+    # Character room's mint door never closed and their own edit read as
+    # somebody else's. Both guards are gone for the same reason. On a GATED
+    # deployment `reader` is never `""` (`ReaderGate` refuses an
+    # unidentified caller before any route runs), so this branch is
+    # unreached there and an empty `player`/`by` -- data from before this
+    # design existed, say -- still correctly reads as not-me.
+    shaped["mine"] = row["player"] == reader
     if "by" in shaped:
-        # AN EMPTY READER MATCHING AN EMPTY STAMP IS THE OPEN DEPLOYMENT
-        # SEEING ITS OWN EDIT. `reader` is `""` there for every request
-        # (see `/character/active`'s docstring), and an unstamped write
-        # stamps `by` with that same `""` -- so the single local person's
-        # own write compared `"" == ""` under the old `bool(reader) and`
-        # guard, which short-circuited to False before the comparison ever
-        # ran, and their own damage read as somebody else's. On a GATED
-        # deployment `reader` is never `""` (`ReaderGate` refuses an
-        # unidentified caller before any route runs), so this branch is
-        # unreached there and an empty `by` -- a write stamped before this
-        # design existed, say -- still correctly reads as not-me.
-        shaped["by_me"] = (shaped["by"] == reader) if reader \
-            else shaped["by"] == ""
+        shaped["by_me"] = shaped["by"] == reader
         if not as_dm:
             shaped["by"] = _seat_name(shaped["by"] or "")
     if not as_dm:

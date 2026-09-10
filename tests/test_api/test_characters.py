@@ -201,6 +201,40 @@ def open_table():
 
 
 @pytest.mark.neo4j
+def test_the_open_deployment_sees_its_own_character_as_mine(open_table):
+    """Item 1: `reader` is `""` for EVERY request on this deployment shape,
+    minting included -- and a seat this old predates `roles.seat`'s "a seat
+    needs somebody to sit in it" rule (or is minted for the blank seat
+    `_shaped`'s own comment describes), so `player` is also `""`. Reading it
+    back unauthenticated must show `mine: True` -- it is, after all, the one
+    character on the one machine the empty reader is ever going to see -- or
+    the Character room's mint door never closes and Tonight's rail never
+    carries anything. Before the fix, `bool(reader) and ...` zeroed `mine`
+    to `False` for every row on this deployment shape, no matter what
+    `player` said; seeded directly at the graph layer (`characters.create`,
+    not the route) because `_may_mint` itself refuses to mint under a blank
+    seat -- a separate, narrower restriction than the one this bug is in.
+    """
+    from backend.campaign import characters
+
+    with neo4j_session() as s:
+        s.run("MERGE (p:Player {reader:'', campaign:$slug}) "
+              "MERGE (p)-[r:PLAYS_IN]->(:Campaign {slug:$slug}) "
+              "SET r.role = 'player'", {"slug": open_table})
+        s.execute_write(lambda tx: characters.create(
+            tx, slug=open_table, player="", name="Anon", hp_max=8,
+            by="", at="2026-01-01"))
+    client = TestClient(app)
+    rows = client.get(
+        f"/api/table/characters?campaign={open_table}").json()["characters"]
+    mine = [r for r in rows if r["name"] == "Anon"][0]
+    assert mine["mine"] is True
+    one = client.get(
+        f"/api/table/character?campaign={open_table}&pc={mine['id']}")
+    assert one.json()["mine"] is True
+
+
+@pytest.mark.neo4j
 def test_the_open_deployment_can_switch_characters_and_sees_its_own_write(open_table):
     """Item 2: nobody is identified on this deployment -- no `Authorization`
     header at all -- but the one person at the machine still gets the
