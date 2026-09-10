@@ -38,8 +38,14 @@ WRITABLE = frozenset({
     "saves_ok", "saves_fail", "conditions", "notes",
 })
 
+#: SCOPED BY `campaign`, to agree with what `create`'s message claims. The
+#: id is a `mint_id(slug, ...)`, so today it already encodes the campaign and
+#: no id could collide across two tables -- but a check that reads narrower
+#: than its own words describe is the defect class this project is strict
+#: about, and this makes the query say exactly what the message says rather
+#: than trusting the id scheme to keep them in agreement.
 EXISTS = """
-MATCH (pc:Entity {id:$id}) RETURN count(pc) AS n
+MATCH (pc:Entity {id:$id, campaign:$slug}) RETURN count(pc) AS n
 """
 
 #: A `MATCH` on the campaign AND the seat, never a `MERGE` -- the ruling
@@ -116,7 +122,7 @@ def create(tx, *, slug: str, player: str, name: str, hp_max: int,
     if hp_max < 1:
         raise ValueError("a character needs at least 1 hit point to exist")
     pc_id = mint_id(slug, slugify(name))
-    if tx.run(EXISTS, {"id": pc_id}).single()["n"]:
+    if tx.run(EXISTS, {"id": pc_id, "slug": slug}).single()["n"]:
         raise ValueError(
             f"{pc_id} already exists in this campaign. Rename it, or delete "
             "the existing one first -- nothing was written.")

@@ -41,6 +41,13 @@ def _clean(session):
     session.run("MATCH (m:Mention {campaign:$s}) DETACH DELETE m", {"s": SLUG})
     session.run("MATCH (a:Alias {plane:$p}) WHERE NOT (a)-[:ALIAS_OF]->() DETACH DELETE a",
                 {"p": CAMPAIGN_PLANE})
+    # `:Player` and `:Vitals` carry no `id`, so the prefix sweep above never
+    # touches them -- and a PC's own `DETACH DELETE` (caught by the prefix
+    # sweep, since its id is `hb:<slug>:...` too) leaves its `:Vitals` behind
+    # as an orphan, the same apparatus shape `graph/operations.py`'s
+    # `delete_entity` is filed for.
+    session.run("MATCH (n) WHERE n.campaign = $s AND (n:Player OR n:Vitals) "
+                "DETACH DELETE n", {"s": SLUG})
 
 
 @pytest.fixture
@@ -519,6 +526,84 @@ class TestTheClusterEndpointsReDeriveEverything:
         plan = _plan_for(ClusterRequest(**self._payload()))
         assert plan.dropped == {}
         assert len(plan.reused) == 1, "read from the graph, and reused not dropped"
+
+
+class TestPlayerCharactersAreNotHomebrewMaterial:
+    """A PC carries `plane:'campaign'` and `campaign` exactly like the DM's
+    own NPCs and locations do -- correctly, since a character existing in
+    this campaign is a claim about the world too. But that shape is also
+    what both `/elements` and `_plan_for` use to find unwritten campaign
+    material, so without an explicit exclusion a player's character shows
+    up as a stub the DM has not fleshed out yet, and gets handed to
+    `plan_cluster` filed as LORE.
+    """
+
+    def _seat_and_mint_pc(self, table, *, player="kira", name="Vex"):
+        from backend.campaign import characters, roles
+
+        table.execute_write(
+            lambda tx: roles.seat(tx, slug=SLUG, reader=player, role=roles.PLAYER)
+        )
+        return table.execute_write(
+            lambda tx: characters.create(
+                tx, slug=SLUG, player=player, name=name, hp_max=10,
+                by=player, at="2026-09-10T00:00:00+00:00",
+            )
+        )
+
+    def _mint_npc(self, table, *, title="A Real NPC"):
+        return table.execute_write(
+            lambda tx: homebrew.write(tx, log_path=table.log_path, **{
+                **PAYLOAD, "kind": "npc", "title": title, "anchor": ANCHOR,
+            })
+        )
+
+    def test_elements_excludes_the_pc_but_keeps_the_npc(self, table):
+        from fastapi.testclient import TestClient
+
+        from backend.api.main import app
+
+        npc = self._mint_npc(table)
+        pc = self._seat_and_mint_pc(table)
+
+        got = TestClient(app).get("/api/homebrew/elements", params={"campaign": SLUG})
+        assert got.status_code == 200, got.text
+        ids = {row["entity_id"] for row in got.json()["elements"]}
+
+        assert pc["id"] not in ids, "a PC must not appear as unwritten homebrew material"
+        assert npc.entity_id in ids
+
+    def test_plan_for_never_classifies_a_pc_but_keeps_the_npcs_kind(
+        self, table, monkeypatch
+    ):
+        """`_plan_for` hands `plan_cluster` a `reused_kinds` map built from
+        `LABELS.get(kind, "LORE")`. A PC has no entry in `LABELS`, so if it
+        were not excluded it would classify as LORE -- material for
+        `plan_cluster` to treat as prose to generate about a player's own
+        character. Captured at the boundary `_plan_for` calls `plan_cluster`
+        through, since neither the plan nor its `.as_dict()` exposes a
+        reused endpoint's type."""
+        from backend.api.routes.homebrew import ClusterRequest, _plan_for
+        from backend.campaign import cluster
+
+        npc = self._mint_npc(table)
+        pc = self._seat_and_mint_pc(table)
+
+        captured = {}
+        real_plan_cluster = cluster.plan_cluster
+
+        def spy(**kwargs):
+            captured.update(kwargs)
+            return real_plan_cluster(**kwargs)
+
+        monkeypatch.setattr(cluster, "plan_cluster", spy)
+
+        _plan_for(ClusterRequest(campaign=SLUG, kind="scene", title="Untitled",
+                                 body="b"))
+
+        kinds = captured["reused_kinds"]
+        assert pc["id"] not in kinds, "a PC must not be classified for plan_cluster"
+        assert kinds[npc.entity_id] == "NPC"
 
 
 class TestFleshingOutAStub:

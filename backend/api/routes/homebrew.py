@@ -274,13 +274,26 @@ def _plan_for(request: ClusterRequest):
             dict(r)
             for r in session.run(
                 "MATCH (e:Entity {plane:'campaign', campaign:$c}) "
-                "RETURN e.id AS id, e.kind AS kind",
+                "RETURN e.id AS id, e.kind AS kind, labels(e) AS labels",
                 {"c": request.campaign},
             )
         ]
+        # `existing` KEEPS `:PC`. It is the id-collision scan -- a PC mints an
+        # id the same way any other campaign entity does (`mint_id`), and a
+        # generation naming its owner's character must still be caught as a
+        # reuse rather than attempted as a fresh CREATE against the id
+        # uniqueness constraint.
         existing = frozenset(r["id"] for r in rows)
+        # `existing_kinds` DOES NOT. A PC has no entry in `LABELS` and would
+        # otherwise fall through to `LORE`, handing `plan_cluster` a player's
+        # character to classify as unwritten lore. `:PC` is the discriminator
+        # `inventory.py` and `characters.py` already match a character by;
+        # `kind` is an incidental property on the same node. Omitted rather
+        # than mapped to a label: `_kind_of`'s own fallback for an unlisted
+        # reused id is "NPC", already the safer guess than lore.
         existing_kinds = {
-            r["id"]: LABELS.get(r["kind"] or "", "LORE") for r in rows
+            r["id"]: LABELS.get(r["kind"] or "", "LORE")
+            for r in rows if "PC" not in r["labels"]
         }
     # WHAT THE CAMPAIGN ALREADY HOLDS, AND WHAT EACH OF THEM IS. `plan_cluster`
     # stays pure; the types it needs for a reused endpoint are read here and
@@ -669,6 +682,12 @@ def elements(http: Request, campaign: str, unwritten: bool = False) -> dict:
     something up. `unwritten` narrows it to the things with no prose of their
     own, which is the useful question after a cluster lands: a scene mints four
     stubs and the DM flesh them out one at a time over several sittings.
+
+    EXCLUDES `:PC`. A character carries `plane:'campaign'` and `campaign`
+    like everything else this endpoint lists, but a player's character is
+    somebody's character, not unwritten campaign material the DM owes the
+    table -- it would otherwise appear here, forever `unwritten`, since
+    nobody writes a Section for their own PC.
     """
     # THE DM'S, for the same reason: it names every NPC, place and quest this
     # table has invented, including the ones nobody has met.
@@ -681,6 +700,7 @@ def elements(http: Request, campaign: str, unwritten: bool = False) -> dict:
             for r in session.run(
                 """
                 MATCH (e:Entity {plane:'campaign', campaign:$c})
+                WHERE NOT e:PC
                 OPTIONAL MATCH (s:Section {expands:e.id})
                 OPTIONAL MATCH (root:Section {id:e.cluster})
                 RETURN e.id AS entity_id, e.name AS name, e.kind AS kind,

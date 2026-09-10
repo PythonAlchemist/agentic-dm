@@ -14,8 +14,8 @@ import pytest
 
 from backend.campaign import invariants
 from backend.canon.writer import CANON_PLANE
-from backend.graph.schema import NAMED_BY_BOOK
 from backend.core.database import neo4j_session
+from backend.graph.schema import NAMED_BY_BOOK
 
 PREFIX = "pytest-inv"
 
@@ -443,3 +443,42 @@ class TestTheSweepCoversEveryCampaignLabel:
         assert "SessionMemory" in APPARATUS_LABELS
         assert "Entity" not in APPARATUS_LABELS
         assert "Section" not in APPARATUS_LABELS
+
+    def test_no_apparatus_node_in_the_graph_carries_a_plane(self):
+        """`APPARATUS_LABELS` is enforced here, not merely documented.
+
+        Before this, nothing iterated the registry: the only check anywhere
+        that an apparatus node carries no `plane` was one `:Vitals`-specific
+        assertion (`test_vitals_is_apparatus_with_no_plane_and_a_campaign` in
+        `test_characters.py`), so the registry was a comment that happened to
+        be true. This is the general form -- every registered label, not one
+        of them -- and it names the offending label rather than just failing,
+        the same way the route sweeps in `test_campaign_ownership.py` name
+        the unguarded route.
+
+        COVERAGE IS WHATEVER THE TEST DATABASE HOLDS AT THE TIME. This does
+        not seed its own apparatus nodes; it reads whatever `:Player`,
+        `:Vitals`, `:Session` and the rest of `APPARATUS_LABELS` already sit
+        in the live test graph, left behind by other tests' fixtures. A label
+        with no matching node right now passes vacuously -- that is not this
+        test vouching that the label was ever exercised, only that nothing
+        caught planed is sitting there today. What it DOES guarantee: the
+        moment any test (this suite's or another's) leaves a planed apparatus
+        node behind, this goes red and names the label.
+        """
+        from backend.core.database import neo4j_session
+        from backend.graph.schema import APPARATUS_LABELS
+
+        offenders = []
+        with neo4j_session() as session:
+            for label in sorted(APPARATUS_LABELS):
+                row = session.run(
+                    f"MATCH (n:`{label}`) WHERE n.plane IS NOT NULL "
+                    "RETURN count(n) AS n"
+                ).single()
+                if row["n"]:
+                    offenders.append(f"{label} ({row['n']} node(s))")
+        assert not offenders, (
+            "apparatus carrying a plane -- a claim's property, not tooling "
+            f"state's: {', '.join(offenders)}"
+        )
