@@ -6,7 +6,14 @@ import { useParams } from 'next/navigation'
 
 import { Shell } from '@/components/product/Shell'
 import { SourceMark } from '@/components/product/SourceMark'
-import { tableAPI, type Found, type Held, type HeldBefore, type Seat } from '@/lib/api'
+import {
+  tableAPI,
+  type CharacterRow,
+  type Found,
+  type Held,
+  type HeldBefore,
+  type Seat,
+} from '@/lib/api'
 import { CHROME, SOURCE, SOURCE_EDGE, SOURCE_GLYPH } from '@/lib/palette'
 import { useRuns } from '@/lib/role'
 
@@ -46,18 +53,29 @@ export default function PartyPage() {
  * HISTORY IS NEVER DELETED. Dropping an item closes the holding -- that the
  * party carried the Sunsword for six sessions is true whether or not they
  * still do, and it is the only interesting question about an item.
+ *
+ * THE TABLE LEADS, THE LEDGER FOLLOWS. Spec §4 grants the DM the pen on any
+ * character's hit points and obliges a surface for it -- a write reachable
+ * only by hand-crafting an HTTP request is not a granted power. One number
+ * per row, editable in place; see `HpMark` for why it is deliberately
+ * narrower than the player's own room.
  */
 function DmParty({ campaign }: { campaign: string }) {
   const [held, setHeld] = useState<Held[]>([])
   const [past, setPast] = useState<{ item: string; rows: HeldBefore[] } | null>(null)
   const [giving, setGiving] = useState<Held | null>(null)
   const [adding, setAdding] = useState(false)
+  const [chars, setChars] = useState<CharacterRow[]>([])
   const [failed, setFailed] = useState('')
 
   const load = useCallback(() => {
     tableAPI
       .inventory(campaign)
       .then((r) => setHeld(r.held))
+      .catch((error) => setFailed(String(error)))
+    tableAPI
+      .characters(campaign)
+      .then((r) => setChars(r.characters))
       .catch((error) => setFailed(String(error)))
   }, [campaign])
 
@@ -80,9 +98,41 @@ function DmParty({ campaign }: { campaign: string }) {
       .catch((error) => setFailed(String(error).replace(/^Error:\s*/, '')))
   }
 
+  const mark = (pc: string, hp: number) => {
+    tableAPI
+      .writeVitals(campaign, pc, { hp_current: hp })
+      .then(load)
+      .catch((error) => setFailed(String(error).replace(/^Error:\s*/, '')))
+  }
+
   return (
     <Shell campaign={campaign} section="party">
       <div className="mx-auto max-w-3xl px-6 py-12">
+        <section className="mb-8">
+          <h2 className="label text-ink-faint">The table</h2>
+          <ul className="mt-2 flex flex-col">
+            {chars.map((c) => (
+              <li
+                key={c.id}
+                className={`flex h-11 items-center gap-3 rounded-md px-2 ${CHROME.row}`}
+              >
+                <span className="text-ui text-ink">{c.name}</span>
+                <span className="text-label text-ink-faint">{atTable(c.player)}</span>
+                <span className="ml-auto flex shrink-0 items-center gap-2">
+                  <HpMark
+                    value={c.vitals.hp_current}
+                    max={c.vitals.hp_max}
+                    onSave={(n) => mark(c.id, n)}
+                  />
+                </span>
+              </li>
+            ))}
+            {chars.length === 0 && (
+              <li className="py-2 text-ui text-ink-faint">No characters yet.</li>
+            )}
+          </ul>
+        </section>
+
         <div className="flex items-baseline gap-3">
           <h1 className="text-title font-medium text-ink">Carried</h1>
           <button
@@ -236,11 +286,12 @@ function DmParty({ campaign }: { campaign: string }) {
  * The table's own view: who is seated, what the party carries, and the
  * give/drop a seat-holder is actually permitted to do about it.
  *
- * THE ROSTER IS SEATS, NOT CHARACTERS. Nothing in this repo mints a `:PC`, so
- * there are no hit points to show and no classes to name. The mockups drew
- * them; a placeholder number on a sheet is a lie a player acts on mid-fight.
- * `tableAPI.seats` is the only roster that exists, so it is the only one
- * drawn here.
+ * THE ROSTER IS CHARACTERS UNDER SEATS. `:Entity:PC` is minted now
+ * (2026-09-10 spec), so the mockups' hit points stopped being a lie: every
+ * character at the table renders under the chair that plays it, with the
+ * numbers from its `:Vitals`. A table wants to see all five characters, not
+ * five seats -- and a seat with none still renders bare, because a person
+ * without a character is still at the table.
  *
  * THE GIVE-BACK IS REAL IN `_may_move`, AND UNREACHABLE FROM HERE. The
  * predicate admits a seat-holder moving what the party or a PC of this
@@ -303,6 +354,7 @@ function DmParty({ campaign }: { campaign: string }) {
 function TableParty({ campaign }: { campaign: string }) {
   const [seats, setSeats] = useState<Seat[]>([])
   const [held, setHeld] = useState<Held[]>([])
+  const [chars, setChars] = useState<CharacterRow[]>([])
   const [giving, setGiving] = useState<Held | null>(null)
   const [dropping, setDropping] = useState<Held | null>(null)
   const [failed, setFailed] = useState('')
@@ -316,6 +368,10 @@ function TableParty({ campaign }: { campaign: string }) {
     tableAPI
       .inventory(campaign)
       .then((r) => setHeld(r.held))
+      .catch((error) => setFailed(String(error)))
+    tableAPI
+      .characters(campaign)
+      .then((r) => setChars(r.characters))
       .catch((error) => setFailed(String(error)))
   }, [campaign])
 
@@ -351,22 +407,41 @@ function TableParty({ campaign }: { campaign: string }) {
         <section className="mt-8">
           <h2 className="label text-ink-faint">At the table</h2>
           <ul className="mt-2 flex flex-col">
-            {seats.map((seat, index) => (
-              // INDEX, NOT `seat.reader`. The server now truncates `reader`
-              // to a display name for non-DM viewers, so two players sharing
-              // a local part (kira@a.com, kira@b.com) collide on the same
-              // key. The list is server-ordered and static within a render,
-              // so the index is stable where the name no longer is.
-              <li
-                key={index}
-                className={`flex h-9 items-center gap-3 rounded-md px-2 ${CHROME.row}`}
-              >
-                {/* THE LOCAL PART, NOT THE WHOLE ADDRESS -- see `atTable`
-                    below. */}
-                <span className="text-ui text-ink">{atTable(seat.reader)}</span>
-                <span className="label text-ink-faint">{seat.role}</span>
-              </li>
-            ))}
+            {seats.map((seat, index) => {
+              // BOTH SIDES OF THE MATCH ARE DISPLAY-SHAPED THE SAME WAY:
+              // `/seats` and `/characters` each hand a non-DM the local part
+              // (`_seat_name`), so `atTable` on both is a no-op for a player
+              // and makes the DM's exact strings match too.
+              const played = chars.filter(
+                (c) => atTable(c.player) === atTable(seat.reader),
+              )
+              return (
+                // INDEX, NOT `seat.reader`. The server now truncates `reader`
+                // to a display name for non-DM viewers, so two players sharing
+                // a local part (kira@a.com, kira@b.com) collide on the same
+                // key. The list is server-ordered and static within a render,
+                // so the index is stable where the name no longer is.
+                <li key={index} className="py-1">
+                  <div className={`flex h-9 items-center gap-3 rounded-md px-2 ${CHROME.row}`}>
+                    {/* THE LOCAL PART, NOT THE WHOLE ADDRESS -- see `atTable`
+                        below. */}
+                    <span className="text-ui text-ink">{atTable(seat.reader)}</span>
+                    <span className="label text-ink-faint">{seat.role}</span>
+                  </div>
+                  {played.map((c) => (
+                    <div key={c.id} className="flex h-8 items-center gap-3 rounded-md px-2 pl-6">
+                      <span className="text-ui text-ink-dim">{c.name}</span>
+                      {c.active && played.length > 1 && (
+                        <span className="text-label text-ink-faint">playing</span>
+                      )}
+                      <span className="ml-auto shrink-0 text-label text-ink-faint">
+                        {c.vitals.hp_current} / {c.vitals.hp_max} HP
+                      </span>
+                    </div>
+                  ))}
+                </li>
+              )
+            })}
             {seats.length === 0 && (
               <li className="py-2 text-ui text-ink-faint">Nobody has a seat at this table yet.</li>
             )}
@@ -561,6 +636,49 @@ function Picker({
         ))}
       </ul>
     </div>
+  )
+}
+
+/** THE DM'S SURFACE IS ONE NUMBER, DELIBERATELY NARROWER than the player's
+ *  own Character room. Spec §4: "take twelve damage" is what a DM marks, and
+ *  this is the screen showing everyone at once, which is what that needs.
+ *  Conditions, death saves and notes are the player's own bookkeeping and
+ *  live in their room. The write is the same `POST /character/state` either
+ *  way, so the `by`/`at` stamp lands here too and the player's room says who
+ *  moved their numbers. */
+function HpMark({
+  value,
+  max,
+  onSave,
+}: {
+  value: number
+  max: number
+  onSave: (n: number) => void
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  return (
+    <>
+      <input
+        aria-label="hit points"
+        value={draft ?? String(value)}
+        onChange={(e) => setDraft(e.target.value)}
+        className="w-12 rounded-md bg-overlay px-1 py-0.5 text-right text-ui text-ink"
+      />
+      <span className="text-label text-ink-faint">/ {max} HP</span>
+      {draft !== null &&
+        draft.trim() !== String(value) &&
+        Number.isInteger(Number(draft)) && (
+          <button
+            onClick={() => {
+              onSave(Number(draft))
+              setDraft(null)
+            }}
+            className="text-label text-ink-dim hover:text-ink"
+          >
+            save
+          </button>
+        )}
+    </>
   )
 }
 

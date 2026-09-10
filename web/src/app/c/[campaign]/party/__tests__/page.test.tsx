@@ -3,7 +3,7 @@
  * What the table is carrying, and who is at it.
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 // ONE SEAT IS EMAIL-SHAPED AND ONE IS NOT, because both are real: an
 // account-seated player's `reader` IS their email (`auth.identify` falls
@@ -22,6 +22,20 @@ const held = [
     note: '', holder_id: 'hb:p13-home:the-party',
   },
 ]
+const characterRows = [
+  {
+    id: 'hb:p13-home:vex', name: 'Vex', player: 'kira', active: true,
+    mine: true,
+    vitals: { hp_current: 20, hp_max: 27, temp: 0, hit_dice_left: 3,
+              saves_ok: 0, saves_fail: 0, conditions: [], notes: '' },
+  },
+  {
+    id: 'hb:p13-home:mira', name: 'Mira', player: 'kira', active: false,
+    mine: true,
+    vitals: { hp_current: 9, hp_max: 9, temp: 0, hit_dice_left: 1,
+              saves_ok: 0, saves_fail: 0, conditions: [], notes: '' },
+  },
+]
 
 vi.mock('next/navigation', () => ({ useParams: () => ({ campaign: 'p13-home' }) }))
 vi.mock('@/components/product/Shell', () => ({
@@ -37,6 +51,8 @@ vi.mock('@/lib/api', () => ({
     give: vi.fn(async () => ({})),
     drop: vi.fn(async () => ({})),
     search: vi.fn(async () => ({ found: [] })),
+    characters: async () => ({ characters: characterRows }),
+    writeVitals: vi.fn(async () => ({ vitals: characterRows[0].vitals })),
   },
 }))
 
@@ -67,11 +83,22 @@ describe('the Party room, for a player', () => {
     expect(container.textContent).not.toContain('example.com')
   })
 
-  it('shows no hit points, because no character data exists', async () => {
-    const { container } = render(<PartyPage />)
-    await waitFor(() => expect(screen.getByText('wheel-lock key')).toBeTruthy())
-    expect(container.textContent).not.toMatch(/\bHP\b/)
-    expect(container.textContent).not.toMatch(/hit points/i)
+  it('groups characters under the seat that plays them, with hit points', async () => {
+    render(<PartyPage />)
+    await waitFor(() => expect(screen.getByText('Vex')).toBeTruthy())
+    // TWO CHARACTERS, ONE SEAT: both appear (spec §9).
+    expect(screen.getByText('Mira')).toBeTruthy()
+    expect(screen.getByText('20 / 27 HP')).toBeTruthy()
+    expect(screen.getByText('9 / 9 HP')).toBeTruthy()
+    // THE PLAYER GETS NO EDITOR. Hit points are read-only numbers here --
+    // the DM's `HpMark` input and its save button belong only to `DmParty`.
+    expect(screen.queryByLabelText('hit points')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'save' })).toBeNull()
+  })
+
+  it('still names a seat with no character as a bare seat', async () => {
+    render(<PartyPage />)
+    await waitFor(() => expect(screen.getByText('chris')).toBeTruthy())
   })
 
   // FIX ROUND 2: the round-1 version of this test clicked "give" and picked
@@ -148,5 +175,31 @@ describe('the Party room, forking on the seat', () => {
     render(<Page />)
     await waitFor(() => expect(screen.getByText('At the table')).toBeTruthy())
     expect(screen.queryByText('Carried')).toBeNull()
+  })
+
+  it('lets the DM mark damage inline on a character row', async () => {
+    vi.resetModules()
+    vi.doMock('@/lib/role', () => ({ useRuns: () => true }))
+    const { default: Page } = await import('@/app/c/[campaign]/party/page')
+    // The re-imported page gets a fresh instance of the hoisted api mock;
+    // grab THAT instance, not the one imported at the top of this file.
+    const { tableAPI: api } = await import('@/lib/api')
+    render(<Page />)
+    await waitFor(() => expect(screen.getByText('Vex')).toBeTruthy())
+    const row = screen.getByText('Vex').closest('li')!
+    fireEvent.change(within(row).getByLabelText('hit points'),
+      { target: { value: '8' } })
+    fireEvent.click(within(row).getByRole('button', { name: 'save' }))
+    await waitFor(() => expect(api.writeVitals).toHaveBeenCalledWith(
+      'p13-home', 'hb:p13-home:vex', { hp_current: 8 }))
+  })
+
+  it('offers the DM no save button until the number actually changes', async () => {
+    vi.resetModules()
+    vi.doMock('@/lib/role', () => ({ useRuns: () => true }))
+    const { default: Page } = await import('@/app/c/[campaign]/party/page')
+    render(<Page />)
+    await waitFor(() => expect(screen.getByText('Vex')).toBeTruthy())
+    expect(screen.queryByRole('button', { name: 'save' })).toBeNull()
   })
 })
