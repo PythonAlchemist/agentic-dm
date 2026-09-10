@@ -397,9 +397,8 @@ WHY_DM_ONLY = (
 #: no log would be a message that explains the wrong refusal, the exact
 #: failure `WHY_DM_ONLY` itself exists to avoid.
 WHY_NO_TABLE = (
-    "the assistant answers a DM, and a table is what makes someone a DM. "
-    "Create a campaign, or ask the DM running one to seat you as its DM, "
-    "and book-only chat opens up."
+    "the assistant answers a DM, and owning a table is what makes someone "
+    "a DM. Create a campaign, and book-only chat opens up."
 )
 
 
@@ -422,10 +421,10 @@ def dm_only(http: Request, campaign: str, why: str = WHY_DM_ONLY) -> None:
     mode is a real DM mode -- so a player who simply omitted the field walked
     past the check: the backend's own `!== false`. Failing closed outright
     would break canon-only chat for every DM instead, so the rule is: an empty
-    campaign is allowed for a reader who RUNS some table (owns a campaign, or
-    sits in a `dm` chair at one -- `roles.runs_a_table`), and for the open
-    deployment, where nobody is identified and there is one person at the
-    machine. Everyone else is refused.
+    campaign is allowed for a reader who RUNS some table (owns a campaign --
+    `roles.runs_a_table`, and under the no-co-DM ruling that is the only way
+    to run one), and for the open deployment, where nobody is identified and
+    there is one person at the machine. Everyone else is refused.
 
     A BRAND-NEW DM IS REFUSED HERE ON PURPOSE, and that is a real cost, not a
     free one: ownership is claimed on first WRITE (`ownership.claim`), so

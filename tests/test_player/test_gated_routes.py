@@ -535,13 +535,27 @@ class TestOmittingTheCampaignIsNotAWayIn:
 
         dm_only(_Req("ana"), "")  # ana owns the table; must not raise
 
-    def test_a_seated_dm_who_owns_nothing_also_passes(self, table):
-        from backend.api.routes.homebrew import dm_only
+    def test_a_seated_dm_who_owns_nothing_is_refused(self, table):
+        """Used to prove a seated `dm` passed book-only mode without owning
+        the table -- that WAS the hole: a non-owner treating a seat as the
+        DM's chair. Under the no-co-DM ruling there is no `dm` chair, so
+        `roles.seat` can no longer write this row; it is planted directly to
+        prove `role_of`/`runs_a_table` fail closed on one that predates the
+        ruling. `cody` is seated (so `tables_for` is non-empty) but does not
+        own `SLUG`, so `dm_only` refuses with its own reason, not
+        `WHY_NO_TABLE` -- the seated-nowhere message would be the wrong
+        refusal for someone who plainly has a table, just not as its DM."""
+        from backend.api.routes.homebrew import WHY_DM_ONLY, dm_only
 
         with neo4j_session() as s:
-            s.execute_write(lambda tx: roles.seat(
-                tx, slug=SLUG, reader="cody", role=roles.DM))
-        dm_only(_Req("cody"), "")  # must not raise
+            s.run(
+                "MATCH (c:Campaign {slug:$slug}) "
+                "MERGE (p:Player {reader:'cody', campaign:$slug}) "
+                "MERGE (p)-[r:PLAYS_IN]->(c) SET r.role = 'dm'",
+                {"slug": SLUG}).consume()
+        with pytest.raises(HTTPException) as raised:
+            dm_only(_Req("cody"), "")
+        assert raised.value.detail == WHY_DM_ONLY
 
     def test_the_open_deployment_is_untouched(self, monkeypatch):
         """No tokens, no accounts: one person at the machine, running their

@@ -1347,9 +1347,11 @@ def _may_write_vitals(http: Request, campaign: str, pc: str) -> str:
     to `dm_only`, which is an OWNERSHIP question about the campaign.
     `write_character_state`'s one departure from reader-scoped writes is a
     different question entirely: "are you this CHARACTER's own player, or
-    seated in this table's DM chair" -- a role check against `pc`'s owner
-    (`characters.player_of`) and this table's seating (`player.audience`),
-    with no ownership claim involved at all. Folding both questions into one
+    this table's OWNER" -- a role check against `pc`'s owner
+    (`characters.player_of`) and this table's audience (`player.audience`,
+    which under the no-co-DM ruling answers `DM` for the campaign owner and
+    for nobody a mere seat could ever produce), with no ownership CLAIM
+    involved at all. Folding both questions into one
     helper would blur `/character/active`'s refusal of the DM together with
     this route's admission of the DM -- exactly the asymmetry spec §4/§6
     insist stays apart. So this helper shares no code with `_may_mint`: it

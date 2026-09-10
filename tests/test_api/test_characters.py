@@ -15,8 +15,12 @@ MINTED_ENTITY_IDS = [
 ]
 
 #: kira and brannock hold seats; the-dm owns the table; stranger holds a
-#: valid token and no seat -- the fourth authority case.
-TOKENS = {"k": "kira", "b": "brannock", "d": "the-dm", "s": "stranger"}
+#: valid token and no seat -- the fourth authority case. cody carries a
+#: legacy `role='dm'` seat row (planted directly -- `roles.seat` refuses to
+#: write one under the no-co-DM ruling) and owns nothing: the exact hole
+#: that ruling closes.
+TOKENS = {"k": "kira", "b": "brannock", "d": "the-dm", "s": "stranger",
+          "c": "cody"}
 
 
 @pytest.fixture
@@ -308,6 +312,32 @@ def test_write_authority_all_four_cases(table):
     got = client.get(
         f"/api/table/character?campaign={SLUG}&pc=hb:{SLUG}:vex", **_as("k"))
     assert got.json()["vitals"]["hp_current"] == 8
+
+
+@pytest.mark.neo4j
+def test_a_seated_legacy_dm_who_does_not_own_the_table_is_refused(table):
+    """THE HOLE THIS RULING CLOSES. Before it, `_may_write_vitals` asked
+    `player.audience`, which trusted a seat's OWN stored role -- so a reader
+    seated `dm` at a table they did not own could write ANY character's
+    vitals, even though `ownership.may_write`'s guard (every other DM write:
+    inventory, reveals, settings) already refused them as not-the-owner.
+    `roles.seat` can no longer create a `dm` row (`ROLES` admits only
+    `PLAYER`), so this plants one directly -- proving `role_of` fails closed
+    on a row that predates the ruling, not merely that `seat()` now refuses
+    to write one."""
+    with neo4j_session() as s:
+        s.run(
+            "MATCH (c:Campaign {slug:$slug}) "
+            "MERGE (p:Player {reader:'cody', campaign:$slug}) "
+            "MERGE (p)-[r:PLAYS_IN]->(c) SET r.role = 'dm'",
+            {"slug": SLUG}).consume()
+    client = TestClient(app)
+    _mint(client)
+    refused = _write(client, "c", {"hp_current": 1})
+    assert refused.status_code == 403
+    got = client.get(
+        f"/api/table/character?campaign={SLUG}&pc=hb:{SLUG}:vex", **_as("k"))
+    assert got.json()["vitals"]["hp_current"] == 27  # untouched
 
 
 @pytest.mark.neo4j

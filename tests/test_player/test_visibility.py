@@ -90,10 +90,19 @@ class TestTheDefaultIsDeny:
         game. Every other unknown falls the other way."""
         assert visibility.audience(graph, slug=SLUG, reader="") == visibility.DM
 
-    def test_a_seated_dm_is_a_dm(self, graph):
-        graph.execute_write(lambda tx: roles.seat(
-            tx, slug=SLUG, reader="ben", role=roles.DM))
-        assert _card(graph, "ben")["name"] == "Strahd von Zarovich"
+    def test_a_legacy_dm_seat_is_a_player_and_sees_nothing(self, graph):
+        """Used to prove a seated `dm` saw the DM's card -- there is no `dm`
+        chair to seat anyone in any more, so `roles.seat` can no longer write
+        this row; it is planted directly to prove `audience` (via `role_of`)
+        fails closed on one that predates the ruling. `ben` is seated but
+        does not own `SLUG`, so he gets the player view: nothing, same as
+        `test_a_player_sees_nothing_until_told`."""
+        graph.run(
+            "MATCH (c:Campaign {slug:$slug}) "
+            "MERGE (p:Player {reader:'ben', campaign:$slug}) "
+            "MERGE (p)-[r:PLAYS_IN]->(c) SET r.role = 'dm'",
+            {"slug": SLUG}).consume()
+        assert _card(graph, "ben") is None
 
 
 class TestRevealing:

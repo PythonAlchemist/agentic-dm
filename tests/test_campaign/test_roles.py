@@ -1,8 +1,8 @@
 """Who sits at a table, and in which chair.
 
 The gate knows WHO a request is from and `ownership` knows whether the table is
-theirs -- one bit, yours or not yours. The roadmap needs two chairs at the same
-table: a DM who sees everything, and a player who must not.
+theirs -- one bit, yours or not yours. NO CO-DM: a chair is a player's chair,
+and the table's one DM is whoever owns it.
 """
 
 import pytest
@@ -13,6 +13,18 @@ from backend.core.database import neo4j_session
 
 PREFIX = "pytest-roles"
 SLUG = f"{PREFIX}-camp"
+
+
+def _seat_legacy_dm(session, slug, reader):
+    """Write a `role='dm'` seat row the way a pre-ruling `seat()` would have --
+    directly, since `seat()` itself now refuses that role. Exists so tests can
+    prove `role_of` fails closed on a row that outlived the code that wrote
+    it, not just on a call `seat()` would have refused anyway."""
+    session.run(
+        "MATCH (c:Campaign {slug:$slug}) "
+        "MERGE (p:Player {reader:$reader, campaign:$slug}) "
+        "MERGE (p)-[r:PLAYS_IN]->(c) SET r.role = 'dm'",
+        {"slug": slug, "reader": reader}).consume()
 
 
 @pytest.fixture
@@ -49,14 +61,32 @@ class TestASeatIsAnEdge:
         _seat(table, "bob", roles.PLAYER)
         assert _role(table, "bob") == roles.PLAYER
 
-    def test_a_seated_dm_has_that_role(self, table):
-        _seat(table, "ana", roles.DM)
-        assert _role(table, "ana") == roles.DM
+    def test_seating_someone_as_dm_is_refused(self, table):
+        """Used to prove a seated `ana` came back with the `DM` role -- there
+        is no `dm` chair to seat anyone in any more: a chair is a player's
+        chair, full stop, and `ROLES` admitting only `PLAYER` makes granting
+        one a `ValueError` rather than a row `role_of` would have to distrust
+        later."""
+        with pytest.raises(ValueError):
+            _seat(table, "ana", roles.DM)
+
+    def test_a_legacy_dm_row_reads_as_a_player(self, table):
+        """A row written before this ruling -- `seat()` can no longer create
+        one, so it is inserted directly -- must not be honoured as `DM`. This
+        is the fail-closed direction `role_of` now takes on purpose: data can
+        outlive the code that wrote it, and a stored `dm` must not resurrect
+        the seated-`dm` notion this module was rewritten to remove."""
+        _seat_legacy_dm(table, SLUG, "ana")
+        assert _role(table, "ana") == roles.PLAYER
 
     def test_seating_twice_moves_the_chair_rather_than_adding_one(self, table):
+        """Used to seat `bob` as `DM` the second time to prove a move rather
+        than an add -- now both seatings are `PLAYER`, so the moved-not-added
+        claim is proved by re-seating at the SAME role and checking there is
+        still only one row, which a MERGE-then-add bug would also fail."""
         _seat(table, "bob", roles.PLAYER)
-        _seat(table, "bob", roles.DM)
-        assert _role(table, "bob") == roles.DM
+        _seat(table, "bob", roles.PLAYER)
+        assert _role(table, "bob") == roles.PLAYER
         assert len(table.execute_read(lambda tx: roles.seated(tx, slug=SLUG))) == 1
 
     def test_a_chair_that_does_not_exist_is_refused(self, table):
@@ -86,7 +116,7 @@ class TestDefaultDeny:
         """A typo in a slug must not create a table with one player in it."""
         table.execute_write(
             lambda tx: roles.seat(tx, slug=f"{PREFIX}-typo", reader="ana",
-                                  role=roles.DM))
+                                  role=roles.PLAYER))
         n = table.run("MATCH (c:Campaign {slug:$c}) RETURN count(c) AS n",
                       {"c": f"{PREFIX}-typo"}).single()["n"]
         assert n == 0
@@ -124,15 +154,16 @@ class TestTakingTheChairAway:
             lambda tx: roles.unseat(tx, slug=SLUG, reader="ghost")) == 0
 
     def test_the_roster_lists_everyone(self, table):
-        _seat(table, "ana", roles.DM)
+        _seat(table, "ana", roles.PLAYER)
         _seat(table, "bob", roles.PLAYER)
         found = table.execute_read(lambda tx: roles.seated(tx, slug=SLUG))
         assert [(r["reader"], r["role"]) for r in found] == [
-            ("ana", roles.DM), ("bob", roles.PLAYER)]
+            ("ana", roles.PLAYER), ("bob", roles.PLAYER)]
 
 
 class TestRunsATable:
-    """The question a campaign-less surface asks: is this reader a DM at all."""
+    """The question a campaign-less surface asks: is this reader a DM at
+    all -- which, under the no-co-DM ruling, means "do they own a table"."""
 
     PREFIX = "pytest-runsatable"
     SLUG = f"{PREFIX}-camp"
@@ -158,16 +189,20 @@ class TestRunsATable:
                 {"slug": self.SLUG, "un": self.UNOWNED}).consume()
             session.execute_write(lambda tx: roles.seat(
                 tx, slug=self.SLUG, reader="ben", role=roles.PLAYER))
-            session.execute_write(lambda tx: roles.seat(
-                tx, slug=self.SLUG, reader="cody", role=roles.DM))
+            _seat_legacy_dm(session, self.SLUG, "cody")
             yield session
             clean(session)
 
     def test_an_owner_runs_a_table(self, graph):
         assert roles.runs_a_table(graph, reader="ana") is True
 
-    def test_a_seated_dm_runs_a_table_without_owning_one(self, graph):
-        assert roles.runs_a_table(graph, reader="cody") is True
+    def test_a_legacy_dm_seat_runs_nothing_without_owning_one(self, graph):
+        """Used to prove a seated `dm` runs a table without owning one --
+        under the no-co-DM ruling there is no seat that does that any more.
+        `cody` carries a legacy `role='dm'` row (inserted directly; `seat()`
+        refuses to write one), and `RUNS_A_TABLE` no longer has a seat branch
+        at all, so this must read exactly like any other non-owner."""
+        assert roles.runs_a_table(graph, reader="cody") is False
 
     def test_a_seated_player_runs_nothing(self, graph):
         assert roles.runs_a_table(graph, reader="ben") is False
@@ -182,9 +217,10 @@ class TestRunsATable:
 
     def test_the_query_itself_refuses_the_empty_reader(self, graph):
         """Belt AND braces: even a caller that skips the Python guard must not
-        match the empty-owner campaign, NOR an empty-reader seat -- a
-        `:Player {reader:''}` node is not something `seat()` can create today,
-        but the query must not rely on that staying true."""
+        match the empty-owner campaign. `RUNS_A_TABLE` has no seat branch left
+        to worry about -- there is no `dm` chair -- but the row is still
+        planted here to prove an empty-reader seat, legacy-shaped or not, was
+        never and is still not a way in."""
         graph.run(
             "MATCH (c:Campaign {slug:$slug}) "
             "MERGE (p:Player {reader:'', campaign:$slug}) "
