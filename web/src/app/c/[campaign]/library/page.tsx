@@ -6,6 +6,7 @@ import { useParams } from 'next/navigation'
 
 import { Shell } from '@/components/product/Shell'
 import {
+  describeFailure,
   labAPI,
   tableAPI,
   type Found,
@@ -192,7 +193,7 @@ function NewMap({
       })
       .catch((error) => {
         setBusy(false)
-        setFailed(String(error).replace(/^Error:\s*/, ''))
+        setFailed(describeFailure(error))
       })
   }
 

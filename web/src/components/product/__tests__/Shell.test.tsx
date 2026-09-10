@@ -59,6 +59,26 @@ describe('the player nav', () => {
       expect(screen.queryByText(dmOnly)).toBeNull()
     }
   })
+
+  // QA finding 11/1: a sixth room (Character) pushed "Maps" 47px past a
+  // 390px phone screen, unreachable and with no hint it was there. jsdom does
+  // no real layout -- `scrollWidth`/`clientWidth` are always 0 -- so the
+  // measured proof of the fix lives in the QA session's own browser, not
+  // here. What a unit test CAN pin is the shape the fix depends on: the tabs
+  // sit inside their OWN scrolling container, not the header, so that
+  // container -- never `document.documentElement` -- is the thing that
+  // scrolls sideways.
+  it('puts all six rooms inside one container that can scroll on its own, not the page', async () => {
+    render(<Shell campaign="p13-home" section="tonight"><div /></Shell>)
+    await waitFor(() => expect(screen.getByText('Tonight')).toBeTruthy())
+    const nav = screen.getByText('Tonight').closest('nav')
+    expect(nav).toBeTruthy()
+    expect(nav?.className).toContain('overflow-x-auto')
+    expect(nav?.className).toContain('min-w-0')
+    for (const room of ['Tonight', 'Character', 'Party', 'Cast', 'Journal', 'Maps']) {
+      expect(nav?.contains(screen.getByText(room))).toBe(true)
+    }
+  })
 })
 
 describe('the DM nav', () => {
@@ -110,6 +130,24 @@ describe('the DM nav', () => {
     for (const playerOnly of ['Tonight', 'Cast', 'Journal', 'Maps']) {
       expect(screen.queryByText(playerOnly)).toBeNull()
     }
+  })
+
+  // QA finding 12: the DM's nine (Table, seven tabs, Lab) overflowed a 390px
+  // phone by 59px before this branch touched anything. The fix is one nav for
+  // both chairs, so the DM's seven room tabs get the same scrolling container
+  // the player's six do -- 'Table' (the masthead link) and 'Lab' stay outside
+  // it deliberately, always visible, never part of the scroll.
+  it('puts the seven DM tabs in the same scrolling container the player gets', async () => {
+    render(<Shell campaign="p13-home" section="prep"><div /></Shell>)
+    await waitFor(() => expect(screen.getByText('Prep')).toBeTruthy())
+    const nav = screen.getByText('Prep').closest('nav')
+    expect(nav).toBeTruthy()
+    expect(nav?.className).toContain('overflow-x-auto')
+    for (const room of ['Prep', 'Log', 'Party', 'Library', 'Play', 'Told', 'Setup']) {
+      expect(nav?.contains(screen.getByText(room))).toBe(true)
+    }
+    expect(nav?.contains(screen.getByText('Table'))).toBe(false)
+    expect(nav?.contains(screen.getByText('Lab'))).toBe(false)
   })
 })
 

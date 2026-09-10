@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 
-import { labAPI, type GeneratedReply } from '@/lib/api'
+import { describeFailure, labAPI, type GeneratedReply } from '@/lib/api'
 import { draftedStore, splitOf } from '@/lib/material'
 import { CHROME, SOURCE, SOURCE_EDGE, SOURCE_GLYPH, SOURCE_WORD } from '@/lib/palette'
 
@@ -55,7 +55,7 @@ export function DraftCard({
       })
       .catch((error) => {
         setBusy(false)
-        setFailed(String(error).replace(/^Error:\s*/, ''))
+        setFailed(describeFailure(error))
       })
   }
 

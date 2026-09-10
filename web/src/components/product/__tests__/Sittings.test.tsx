@@ -25,6 +25,7 @@ import type { Sitting, Whoami } from '@/lib/api'
 // `vi.hoisted` rather than an ordinary `let`/`const` above it.
 const state = vi.hoisted(() => ({
   sittingRows: [] as Sitting[],
+  sittingsFail: false,
   answerSitting: vi.fn(async (_campaign: string, id: string, answer: string) => {
     state.sittingRows = state.sittingRows.map((s) =>
       s.id === id ? { ...s, mine: answer as Sitting['mine'] } : s,
@@ -39,7 +40,10 @@ vi.mock('@/lib/api', async (orig) => {
     ...real,
     tableAPI: {
       ...real.tableAPI,
-      sittings: async () => ({ sittings: state.sittingRows }),
+      sittings: async () => {
+        if (state.sittingsFail) throw new TypeError('Failed to fetch')
+        return { sittings: state.sittingRows }
+      },
       answerSitting: state.answerSitting,
       propose: vi.fn(),
       withdraw: vi.fn(),
@@ -77,6 +81,7 @@ const ANONYMOUS: Whoami = { identified: false, role: 'player', reader: '' }
 describe('Sittings', () => {
   beforeEach(() => {
     answerSitting.mockClear()
+    state.sittingsFail = false
   })
 
   it('shows aria-pressed=true on the yes button, false on the others, and styles only yes as selected', async () => {
@@ -146,5 +151,19 @@ describe('Sittings', () => {
     expect(yesSeg.style.width).toBe('40%')
     expect(maybeSeg.style.width).toBe('20%')
     expect(noSeg.style.width).toBe('20%')
+  })
+
+  // QA finding 3/14's family: the initial load used to swallow its own
+  // failure (`.catch(() => undefined)`), so "No evenings on the table." rendered
+  // as fact whenever the request never answered -- indistinguishable from a
+  // table that genuinely proposed nothing. This test fails against the
+  // pre-fix code because nothing there ever set `failed` from a read failure.
+  it('does not claim no evenings are on the table when the load failed', async () => {
+    setSittingRows([])
+    state.sittingsFail = true
+    render(<Sittings campaign="p13-home" who={PLAYER} />)
+    await screen.findByText(/couldn.t reach the table/i)
+    expect(screen.queryByText('No evenings on the table.')).toBeNull()
+    expect(screen.queryByText(/TypeError/)).toBeNull()
   })
 })

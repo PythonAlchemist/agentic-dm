@@ -171,6 +171,30 @@ async function send(url: string, init: RequestInit = {}): Promise<Response> {
   return response
 }
 
+/**
+ * A message worth putting in front of a player, from whatever a failed
+ * request threw.
+ *
+ * TWO SHAPES OF FAILURE, ONE OF THEM WORTH QUOTING. Every helper above throws
+ * a plain `new Error(readableDetail(...) || ...)` once the SERVER has
+ * answered and said no -- the duplicate-name text, a 403's detail -- and that
+ * prose is exactly what a reader should see. `fetch` itself throws something
+ * else entirely when the browser never reached the server at all: a
+ * `TypeError` ("Failed to fetch", "Load failed", "NetworkError…" depending on
+ * the browser) carrying no message a reader asked for, only its own
+ * constructor name. The old call sites stripped a leading "Error: " off
+ * `String(error)` and printed the rest, which could not tell these apart --
+ * that strip only ever removes the prefix `Error:` puts on, and `TypeError:`
+ * does not match it, so a dropped wifi connection surfaced "TypeError: Failed
+ * to fetch" verbatim to whoever was looking (QA findings 2/13, 3/14).
+ * Checking `error.name === 'Error'` is checking "did OUR code throw this on
+ * purpose", which is true exactly when there is a message worth printing.
+ */
+export function describeFailure(error: unknown): string {
+  if (error instanceof Error && error.name === 'Error') return error.message
+  return "Couldn't reach the table. Check your connection and try again."
+}
+
 export interface ModelInfo {
   id: string
   label: string

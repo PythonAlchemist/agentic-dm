@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 
-import { tableAPI, type Grant } from '@/lib/api'
+import { describeFailure, tableAPI, type Grant } from '@/lib/api'
 import { useRuns } from '@/lib/role'
 import { CHROME } from '@/lib/palette'
 
@@ -64,7 +64,7 @@ export function Reveal({
         setAlias('')
         load()
       })
-      .catch((error) => setFailed(String(error).replace(/^Error:\s*/, '')))
+      .catch((error) => setFailed(describeFailure(error)))
 
   return (
     <div className="flex flex-col gap-1">

@@ -6,6 +6,7 @@ import { useParams } from 'next/navigation'
 
 import { Shell } from '@/components/product/Shell'
 import {
+  describeFailure,
   labAPI,
   tableAPI,
   type OrderRow,
@@ -54,7 +55,7 @@ export default function PlayPage() {
         // first, and a DM opening this screen mid-game wants tonight.
         setOpen((was) => was || r.sessions[0]?.id || '')
       })
-      .catch((error) => setFailed(String(error)))
+      .catch((error) => setFailed(describeFailure(error)))
   }, [campaign])
 
   useEffect(loadSessions, [loadSessions])
@@ -80,7 +81,7 @@ export default function PlayPage() {
         setOpen(made.id)
         loadSessions()
       })
-      .catch((error) => setFailed(String(error)))
+      .catch((error) => setFailed(describeFailure(error)))
   }
 
   const upload = (chosen: File | undefined) => {
@@ -98,7 +99,7 @@ export default function PlayPage() {
         return tableAPI.touched(campaign, open)
       })
       .then((r) => setTouched(r.touched))
-      .catch((error) => setFailed(String(error).replace(/^Error:\s*/, '')))
+      .catch((error) => setFailed(describeFailure(error)))
   }
 
   const planned = new Set((diff?.planned ?? []).map((s) => s.id))
@@ -109,7 +110,7 @@ export default function PlayPage() {
       as === 'planned'
         ? tableAPI.plan(campaign, open, sectionId)
         : tableAPI.cover(campaign, open, sectionId)
-    call.then(loadDiff).then(loadSessions).catch((error) => setFailed(String(error)))
+    call.then(loadDiff).then(loadSessions).catch((error) => setFailed(describeFailure(error)))
   }
 
   return (
@@ -156,7 +157,7 @@ export default function PlayPage() {
                 </button>
               </li>
             ))}
-            {sessions.length === 0 && (
+            {sessions.length === 0 && !failed && (
               <li className="px-2 py-1 text-ui text-ink-faint">
                 Nothing yet.
               </li>

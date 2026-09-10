@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 
-import { tableAPI, type Sitting, type Whoami } from '@/lib/api'
+import { describeFailure, tableAPI, type Sitting, type Whoami } from '@/lib/api'
 import { CHROME } from '@/lib/palette'
 
 /**
@@ -37,7 +37,11 @@ export function Sittings({ campaign, who }: { campaign: string; who: Whoami | nu
     tableAPI
       .sittings(campaign)
       .then((r) => setSittings(r.sittings))
-      .catch(() => undefined)
+      // SET, NOT SWALLOWED. A dropped load used to leave `sittings` empty with
+      // nothing to say why, and "No evenings on the table." rendered as fact
+      // rather than as the guess it was (QA finding 3/14's family -- Party
+      // measured it, this was another instance).
+      .catch((error) => setFailed(describeFailure(error)))
   }, [campaign])
 
   useEffect(load, [load])
@@ -56,14 +60,14 @@ export function Sittings({ campaign, who }: { campaign: string; who: Whoami | nu
         setOn('')
         load()
       })
-      .catch((error) => setFailed(String(error).replace(/^Error:\s*/, '')))
+      .catch((error) => setFailed(describeFailure(error)))
   }
 
   const say = (sitting: string, answer: 'yes' | 'no' | 'maybe') => {
     tableAPI
       .answerSitting(campaign, sitting, answer)
       .then(load)
-      .catch((error) => setFailed(String(error).replace(/^Error:\s*/, '')))
+      .catch((error) => setFailed(describeFailure(error)))
   }
 
   return (
@@ -147,7 +151,7 @@ export function Sittings({ campaign, who }: { campaign: string; who: Whoami | nu
             )}
           </li>
         ))}
-        {sittings.length === 0 && (
+        {sittings.length === 0 && !failed && (
           <li className="text-ui text-ink-faint">No evenings on the table.</li>
         )}
       </ul>

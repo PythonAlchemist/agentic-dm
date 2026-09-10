@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 
-import { labAPI } from '@/lib/api'
+import { describeFailure, labAPI } from '@/lib/api'
 import { handWrittenStore } from '@/lib/material'
 import { CHROME, SOURCE, SOURCE_EDGE, SOURCE_GLYPH, SOURCE_WORD } from '@/lib/palette'
 
@@ -46,7 +46,7 @@ export function WriteBlock({
       })
       .catch((error) => {
         setBusy(false)
-        setFailed(String(error).replace(/^Error:\s*/, ''))
+        setFailed(describeFailure(error))
       })
   }
 

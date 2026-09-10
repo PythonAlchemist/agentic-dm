@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useParams } from 'next/navigation'
 
 import { Shell } from '@/components/product/Shell'
-import { tableAPI, type CharacterOne, type CharacterRow } from '@/lib/api'
+import { describeFailure, tableAPI, type CharacterOne, type CharacterRow } from '@/lib/api'
 import { CHROME } from '@/lib/palette'
 import { humanizeWhen } from '@/lib/when'
 
@@ -82,7 +82,7 @@ export default function CharacterPage() {
           setOne(null)
         }
       })
-      .catch((error) => setFailed(String(error)))
+      .catch((error) => setFailed(describeFailure(error)))
   }, [campaign])
 
   useEffect(load, [load])
@@ -92,14 +92,14 @@ export default function CharacterPage() {
     tableAPI
       .writeVitals(campaign, one.id, patch)
       .then(load)
-      .catch((error) => setFailed(String(error).replace(/^Error:\s*/, '')))
+      .catch((error) => setFailed(describeFailure(error)))
   }
 
   const choose = (pc: string) => {
     tableAPI
       .chooseCharacter(campaign, pc)
       .then(load)
-      .catch((error) => setFailed(String(error).replace(/^Error:\s*/, '')))
+      .catch((error) => setFailed(describeFailure(error)))
   }
 
   return (
@@ -391,7 +391,7 @@ function Mint({ campaign, onMade }: { campaign: string; onMade: () => void }) {
           tableAPI
             .createCharacter(campaign, name.trim(), Number(hpMax))
             .then(onMade)
-            .catch((error) => setFailed(String(error).replace(/^Error:\s*/, '')))
+            .catch((error) => setFailed(describeFailure(error)))
         }
         disabled={!name.trim() || !Number.isInteger(Number(hpMax)) || Number(hpMax) < 1}
         className="mt-4 rounded-md border border-line px-3 py-1 text-ui text-ink hover:bg-overlay disabled:opacity-40"

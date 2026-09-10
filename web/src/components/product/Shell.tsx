@@ -111,64 +111,82 @@ export function Shell({
       <header className="flex h-11 shrink-0 items-center gap-1 border-b border-line bg-surface px-4 lit">
         <Link
           href="/"
-          className="mr-3 text-ui font-medium text-ink hover:text-chrome"
+          className="mr-3 shrink-0 text-ui font-medium text-ink hover:text-chrome"
         >
           Table
         </Link>
 
         {campaign && role !== null && (
           <>
-            <span className="mr-3 truncate text-meta text-ink-faint">{campaign}</span>
-            {runs ? (
-              <>
-                <Tab href={`/c/${campaign}`} on={section === 'prep'}>
-                  Prep
-                </Tab>
-                <Tab href={`/c/${campaign}/log`} on={section === 'log'}>
-                  Log
-                </Tab>
-                <Tab href={`/c/${campaign}/party`} on={section === 'party'}>
-                  Party
-                </Tab>
-                <Tab href={`/c/${campaign}/library`} on={section === 'library'}>
-                  Library
-                </Tab>
-                <Tab href={`/c/${campaign}/play`} on={section === 'play'}>
-                  Play
-                </Tab>
-                <Tab href={`/c/${campaign}/told`} on={section === 'told'}>
-                  Told
-                </Tab>
-                <Tab href={`/c/${campaign}/settings`} on={section === 'settings'}>
-                  Setup
-                </Tab>
-              </>
-            ) : (
-              <>
-                <Tab href={`/c/${campaign}`} on={section === 'tonight'}>
-                  Tonight
-                </Tab>
-                <Tab href={`/c/${campaign}/character`} on={section === 'character'}>
-                  Character
-                </Tab>
-                <Tab href={`/c/${campaign}/party`} on={section === 'party'}>
-                  Party
-                </Tab>
-                <Tab href={`/c/${campaign}/cast`} on={section === 'cast'}>
-                  Cast
-                </Tab>
-                <Tab href={`/c/${campaign}/log`} on={section === 'log'}>
-                  Journal
-                </Tab>
-                <Tab href={`/c/${campaign}/maps`} on={section === 'maps'}>
-                  Maps
-                </Tab>
-              </>
-            )}
+            <span className="mr-3 shrink-0 truncate text-meta text-ink-faint">{campaign}</span>
+            {/* THE TABS SCROLL, THE PAGE DOES NOT. A sixth player room (QA
+                finding 11/1) pushed "Maps" 47px past a 390px phone screen with
+                nothing hinting it was there -- a room made unreachable by a
+                nav that could not shrink. The DM's own nine (Table, seven tabs,
+                Lab) already overflowed by 59px before this branch touched
+                anything (QA finding 12). Neither list gets shorter on a phone
+                and neither should lose a tab, so this row gets its own
+                horizontal scroll instead: `min-w-0` lets a flex child shrink
+                below its content width at all, and `overflow-x-auto` on THIS
+                nav, not the header or the page, keeps every tab reachable by a
+                swipe while `document.documentElement` never grows past the
+                viewport. Wrapping was rejected -- a two-line nav still steals
+                a line of the one screen a DM reads mid-session; shortening
+                labels was rejected -- "Setup"/"Party" are already as short as
+                they can be without becoming initials nobody recognises under
+                pressure. */}
+            <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+              {runs ? (
+                <>
+                  <Tab href={`/c/${campaign}`} on={section === 'prep'}>
+                    Prep
+                  </Tab>
+                  <Tab href={`/c/${campaign}/log`} on={section === 'log'}>
+                    Log
+                  </Tab>
+                  <Tab href={`/c/${campaign}/party`} on={section === 'party'}>
+                    Party
+                  </Tab>
+                  <Tab href={`/c/${campaign}/library`} on={section === 'library'}>
+                    Library
+                  </Tab>
+                  <Tab href={`/c/${campaign}/play`} on={section === 'play'}>
+                    Play
+                  </Tab>
+                  <Tab href={`/c/${campaign}/told`} on={section === 'told'}>
+                    Told
+                  </Tab>
+                  <Tab href={`/c/${campaign}/settings`} on={section === 'settings'}>
+                    Setup
+                  </Tab>
+                </>
+              ) : (
+                <>
+                  <Tab href={`/c/${campaign}`} on={section === 'tonight'}>
+                    Tonight
+                  </Tab>
+                  <Tab href={`/c/${campaign}/character`} on={section === 'character'}>
+                    Character
+                  </Tab>
+                  <Tab href={`/c/${campaign}/party`} on={section === 'party'}>
+                    Party
+                  </Tab>
+                  <Tab href={`/c/${campaign}/cast`} on={section === 'cast'}>
+                    Cast
+                  </Tab>
+                  <Tab href={`/c/${campaign}/log`} on={section === 'log'}>
+                    Journal
+                  </Tab>
+                  <Tab href={`/c/${campaign}/maps`} on={section === 'maps'}>
+                    Maps
+                  </Tab>
+                </>
+              )}
+            </nav>
           </>
         )}
 
-        <div className="ml-auto flex items-center gap-3">
+        <div className="ml-auto flex shrink-0 items-center gap-3">
           {aside}
           {/* THE LAB IS NOT GONE, it is just not here. Kept reachable because
               the retrieval report and the subgraph ledger are how a DM audits

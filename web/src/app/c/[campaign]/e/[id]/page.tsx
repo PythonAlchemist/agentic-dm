@@ -5,7 +5,7 @@ import { useParams, useRouter } from 'next/navigation'
 
 import { Shell } from '@/components/product/Shell'
 import { EntityProfile } from '@/components/product/EntityProfile'
-import { labAPI, type EntityRead } from '@/lib/api'
+import { describeFailure, labAPI, type EntityRead } from '@/lib/api'
 import { useRuns } from '@/lib/role'
 
 /**
@@ -45,7 +45,7 @@ export default function EntityPage() {
     labAPI
       .entity(entityId, campaign)
       .then((found) => !cancelled && setEntity(found))
-      .catch((error) => !cancelled && setFailed(String(error)))
+      .catch((error) => !cancelled && setFailed(describeFailure(error)))
     return () => {
       cancelled = true
     }

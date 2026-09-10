@@ -6,7 +6,7 @@ import { useParams } from 'next/navigation'
 
 import { Shell } from '@/components/product/Shell'
 import { SourceMark } from '@/components/product/SourceMark'
-import { tableAPI, type LogNight } from '@/lib/api'
+import { describeFailure, tableAPI, type LogNight } from '@/lib/api'
 import { CHROME } from '@/lib/palette'
 
 /**
@@ -50,6 +50,7 @@ export default function LogPage() {
 
   const [nights, setNights] = useState<LogNight[]>([])
   const [ready, setReady] = useState(false)
+  const [failed, setFailed] = useState('')
 
   useEffect(() => {
     tableAPI
@@ -58,7 +59,16 @@ export default function LogPage() {
         setNights(r.log)
         setReady(true)
       })
-      .catch(() => setReady(true))
+      // SET, NOT SWALLOWED. `ready` alone told "in flight" from "done" apart,
+      // but not "done because it answered" from "done because it gave up" --
+      // so a dropped request rendered "Nothing yet. Your DM has not shown the
+      // table anything," which is false, on the reader's own history (QA
+      // finding 3/14's family; `maps/page.tsx` next door already drew this
+      // line for the same reason).
+      .catch((error) => {
+        setReady(true)
+        setFailed(describeFailure(error))
+      })
   }, [campaign])
 
   // `nights[0]` IS THE LAST NIGHT PLAYED -- `player.log`'s `LOG` query orders
@@ -159,7 +169,11 @@ export default function LogPage() {
           </ol>
         )}
 
-        {ready && nights.length === 0 && (
+        {failed && (
+          <p className="mt-8 text-meta text-ink-dim">⚠ {failed}</p>
+        )}
+
+        {ready && !failed && nights.length === 0 && (
           <p className="mt-8 text-ui text-ink-faint">
             Nothing yet. Your DM has not shown the table anything.
           </p>

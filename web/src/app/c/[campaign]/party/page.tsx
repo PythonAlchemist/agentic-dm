@@ -7,6 +7,7 @@ import { useParams } from 'next/navigation'
 import { Shell } from '@/components/product/Shell'
 import { SourceMark } from '@/components/product/SourceMark'
 import {
+  describeFailure,
   tableAPI,
   type CharacterRow,
   type Found,
@@ -72,11 +73,11 @@ function DmParty({ campaign }: { campaign: string }) {
     tableAPI
       .inventory(campaign)
       .then((r) => setHeld(r.held))
-      .catch((error) => setFailed(String(error)))
+      .catch((error) => setFailed(describeFailure(error)))
     tableAPI
       .characters(campaign)
       .then((r) => setChars(r.characters))
-      .catch((error) => setFailed(String(error)))
+      .catch((error) => setFailed(describeFailure(error)))
   }, [campaign])
 
   useEffect(load, [load])
@@ -95,14 +96,14 @@ function DmParty({ campaign }: { campaign: string }) {
         setAdding(false)
         load()
       })
-      .catch((error) => setFailed(String(error).replace(/^Error:\s*/, '')))
+      .catch((error) => setFailed(describeFailure(error)))
   }
 
   const mark = (pc: string, hp: number) => {
     tableAPI
       .writeVitals(campaign, pc, { hp_current: hp })
       .then(load)
-      .catch((error) => setFailed(String(error).replace(/^Error:\s*/, '')))
+      .catch((error) => setFailed(describeFailure(error)))
   }
 
   return (
@@ -134,7 +135,7 @@ function DmParty({ campaign }: { campaign: string }) {
                 </span>
               </li>
             ))}
-            {chars.length === 0 && (
+            {chars.length === 0 && !failed && (
               <li className="py-2 text-ui text-ink-faint">No characters yet.</li>
             )}
           </ul>
@@ -226,7 +227,7 @@ function DmParty({ campaign }: { campaign: string }) {
           </section>
         ))}
 
-        {held.length === 0 && (
+        {held.length === 0 && !failed && (
           <p className="mt-6 text-ui text-ink-faint">Nobody is carrying anything.</p>
         )}
 
@@ -371,15 +372,15 @@ function TableParty({ campaign }: { campaign: string }) {
     // used to render "Nobody else is seated yet." on a request that never
     // answered -- an error dressed up as a fact about the table, the same
     // class of lie this room's own docstring objects to for hit points.
-    tableAPI.seats(campaign).then((r) => setSeats(r.seats)).catch((error) => setFailed(String(error)))
+    tableAPI.seats(campaign).then((r) => setSeats(r.seats)).catch((error) => setFailed(describeFailure(error)))
     tableAPI
       .inventory(campaign)
       .then((r) => setHeld(r.held))
-      .catch((error) => setFailed(String(error)))
+      .catch((error) => setFailed(describeFailure(error)))
     tableAPI
       .characters(campaign)
       .then((r) => setChars(r.characters))
-      .catch((error) => setFailed(String(error)))
+      .catch((error) => setFailed(describeFailure(error)))
   }, [campaign])
 
   useEffect(load, [load])
@@ -391,7 +392,7 @@ function TableParty({ campaign }: { campaign: string }) {
         setGiving(null)
         load()
       })
-      .catch((error) => setFailed(String(error).replace(/^Error:\s*/, '')))
+      .catch((error) => setFailed(describeFailure(error)))
   }
 
   const drop = (one: Held) => {
@@ -401,7 +402,7 @@ function TableParty({ campaign }: { campaign: string }) {
         setDropping(null)
         load()
       })
-      .catch((error) => setFailed(String(error).replace(/^Error:\s*/, '')))
+      .catch((error) => setFailed(describeFailure(error)))
   }
 
   return (
@@ -449,7 +450,7 @@ function TableParty({ campaign }: { campaign: string }) {
                 </li>
               )
             })}
-            {seats.length === 0 && (
+            {seats.length === 0 && !failed && (
               <li className="py-2 text-ui text-ink-faint">Nobody has a seat at this table yet.</li>
             )}
           </ul>
@@ -528,7 +529,7 @@ function TableParty({ campaign }: { campaign: string }) {
             ))}
           </ul>
 
-          {held.length === 0 && (
+          {held.length === 0 && !failed && (
             <p className="mt-6 text-ui text-ink-faint">The party is carrying nothing.</p>
           )}
         </section>

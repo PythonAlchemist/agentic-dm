@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useParams } from 'next/navigation'
 
 import { Shell } from '@/components/product/Shell'
-import { tableAPI, type MapRow } from '@/lib/api'
+import { describeFailure, tableAPI, type MapRow } from '@/lib/api'
 
 /**
  * Everywhere the table has been shown.
@@ -38,7 +38,7 @@ export default function MapsPage() {
         setReady(true)
       })
       .catch((error) => {
-        setFailed(String(error))
+        setFailed(describeFailure(error))
         setReady(true)
       })
   }, [campaign])

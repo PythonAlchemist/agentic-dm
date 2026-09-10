@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useParams } from 'next/navigation'
 
 import { Shell } from '@/components/product/Shell'
-import { tableAPI, type BookRow, type Seat, type Settings } from '@/lib/api'
+import { describeFailure, tableAPI, type BookRow, type Seat, type Settings } from '@/lib/api'
 import { CHROME } from '@/lib/palette'
 
 /**
@@ -46,8 +46,12 @@ export default function SettingsPage() {
         setName(found.name)
         setPremise(found.premise ?? '')
       })
-      .catch((error) => setFailed(String(error)))
-    tableAPI.seats(campaign).then((r) => setSeats(r.seats)).catch(() => undefined)
+      .catch((error) => setFailed(describeFailure(error)))
+    // SHARES `failed` WITH THE SETTINGS LOAD ABOVE, ON PURPOSE. A backend
+    // outage fails both requests together, and "Only you." below must not
+    // outlive that failure -- see the `!failed` guard on it (QA finding 3/14,
+    // measured on Party, not confined to it).
+    tableAPI.seats(campaign).then((r) => setSeats(r.seats)).catch((error) => setFailed(describeFailure(error)))
     tableAPI.books().then((r) => setBooks(r.books)).catch(() => undefined)
   }, [campaign])
 
@@ -61,7 +65,7 @@ export default function SettingsPage() {
         setSaved('Saved.')
         load()
       })
-      .catch((error) => setFailed(String(error).replace(/^Error:\s*/, '')))
+      .catch((error) => setFailed(describeFailure(error)))
   }
 
   const drawn = new Set(settings?.books ?? [])
@@ -172,7 +176,7 @@ export default function SettingsPage() {
                 </button>
               </li>
             ))}
-            {seats.length === 0 && (
+            {seats.length === 0 && !failed && (
               <li className="text-ui text-ink-faint">
                 Only you. The owner of a table is its DM without being seated.
               </li>
@@ -202,7 +206,7 @@ export default function SettingsPage() {
                     setWho('')
                     load()
                   })
-                  .catch((error) => setFailed(String(error).replace(/^Error:\s*/, '')))
+                  .catch((error) => setFailed(describeFailure(error)))
               }
               className="shrink-0 rounded-md border border-line px-3 py-1 text-meta text-ink-dim hover:text-ink"
             >

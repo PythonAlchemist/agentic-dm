@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { tableAPI, type Portrait } from '@/lib/api'
+import { describeFailure, tableAPI, type Portrait } from '@/lib/api'
 import { useRuns } from '@/lib/role'
 import { CHROME, SOURCE, SOURCE_GLYPH } from '@/lib/palette'
 
@@ -104,7 +104,7 @@ export function Portraits({
       })
       .catch((error) => {
         setBusy(false)
-        setFailed(String(error).replace(/^Error:\s*/, ''))
+        setFailed(describeFailure(error))
       })
   }
 
@@ -119,7 +119,7 @@ export function Portraits({
       })
       .catch((error) => {
         setBusy(false)
-        setFailed(String(error).replace(/^Error:\s*/, ''))
+        setFailed(describeFailure(error))
       })
   }
 
@@ -136,7 +136,7 @@ export function Portraits({
       })
       .catch((error) => {
         setBusy(false)
-        setFailed(String(error).replace(/^Error:\s*/, ''))
+        setFailed(describeFailure(error))
       })
   }
 

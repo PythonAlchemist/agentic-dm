@@ -249,3 +249,75 @@ describe('the Party room, forking on the seat', () => {
     expect(within(row).getByLabelText('hit points').getAttribute('inputmode')).toBe('numeric')
   })
 })
+
+// QA finding 3/14: with the backend unreachable, this room used to render the
+// raw error AND both empty states -- "Nobody has a seat at this table yet."
+// and "The party is carrying nothing." -- alongside it. Both sentences are
+// false: there are five seats and a haul. A room that failed to load must not
+// assert either. These tests fail against the pre-fix code because `failed`
+// and the empty-state renders were independent of each other.
+describe('the Party room, when the table failed to load', () => {
+  afterAll(() => {
+    vi.doUnmock('@/lib/api')
+    vi.doUnmock('@/lib/role')
+  })
+
+  it("does not tell a player their table is empty when the load rejected -- it says the request failed", async () => {
+    vi.resetModules()
+    vi.doMock('@/lib/role', () => ({ useRuns: () => false }))
+    vi.doMock('@/lib/api', async (orig) => {
+      const real = await orig<typeof import('@/lib/api')>()
+      return {
+        describeFailure: real.describeFailure,
+        tableAPI: {
+          seats: vi.fn(async () => { throw new TypeError('Failed to fetch') }),
+          inventory: vi.fn(async () => { throw new TypeError('Failed to fetch') }),
+          characters: vi.fn(async () => { throw new TypeError('Failed to fetch') }),
+          partyId: () => 'hb:p13-home:the-party',
+          give: vi.fn(async () => ({})),
+          drop: vi.fn(async () => ({})),
+        },
+      }
+    })
+    const { default: Page } = await import('@/app/c/[campaign]/party/page')
+    render(<Page />)
+
+    await waitFor(() =>
+      expect(screen.getByText(/couldn.t reach the table/i)).toBeTruthy(),
+    )
+    // THE FALSE SENTENCES MUST BE ABSENT, not merely outnumbered by the error.
+    // A room showing both would still pass a weaker "the error is present"
+    // assertion -- which is exactly today's bug.
+    expect(screen.queryByText('Nobody has a seat at this table yet.')).toBeNull()
+    expect(screen.queryByText('The party is carrying nothing.')).toBeNull()
+    // AND NOT THE RAW JS TYPE NAME EITHER (QA finding 2/13).
+    expect(screen.queryByText(/TypeError/)).toBeNull()
+  })
+
+  it("does the same for the DM's own ledger", async () => {
+    vi.resetModules()
+    vi.doMock('@/lib/role', () => ({ useRuns: () => true }))
+    vi.doMock('@/lib/api', async (orig) => {
+      const real = await orig<typeof import('@/lib/api')>()
+      return {
+        describeFailure: real.describeFailure,
+        tableAPI: {
+          inventory: vi.fn(async () => { throw new TypeError('Failed to fetch') }),
+          characters: vi.fn(async () => { throw new TypeError('Failed to fetch') }),
+          partyId: () => 'hb:p13-home:the-party',
+          give: vi.fn(async () => ({})),
+          writeVitals: vi.fn(async () => ({})),
+        },
+      }
+    })
+    const { default: Page } = await import('@/app/c/[campaign]/party/page')
+    render(<Page />)
+
+    await waitFor(() =>
+      expect(screen.getByText(/couldn.t reach the table/i)).toBeTruthy(),
+    )
+    expect(screen.queryByText('No characters yet.')).toBeNull()
+    expect(screen.queryByText('Nobody is carrying anything.')).toBeNull()
+    expect(screen.queryByText(/TypeError/)).toBeNull()
+  })
+})

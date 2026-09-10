@@ -8,11 +8,12 @@
  * returns.
  */
 import { render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { LogNight } from '@/lib/api'
 
 let nights: LogNight[] = []
+let failing = false
 
 vi.mock('next/navigation', () => ({
   useParams: () => ({ campaign: 'p13-home' }),
@@ -24,7 +25,10 @@ vi.mock('@/lib/api', async (orig) => {
     ...real,
     tableAPI: {
       ...real.tableAPI,
-      log: async () => ({ log: nights }),
+      log: async () => {
+        if (failing) throw new TypeError('Failed to fetch')
+        return { log: nights }
+      },
       // MOCKED SO THE REAL `Shell` DOES NOT REACH THE NETWORK. This file
       // mounts the page whole, `Shell` included, and `Shell` asks `whoami`
       // for the nav. Unmocked that is a live fetch which rejects after the
@@ -60,6 +64,10 @@ const compactCards = (container: HTMLElement) =>
 const expandedList = (container: HTMLElement) => container.querySelectorAll('.border-l')
 
 describe('the Journal', () => {
+  afterEach(() => {
+    failing = false
+  })
+
   it('says nothing has happened yet, for a table with no nights', async () => {
     nights = []
     const { container } = render(<LogPage />)
@@ -139,5 +147,20 @@ describe('the Journal', () => {
     render(<LogPage />)
     await screen.findByText('the coachman')
     expect(screen.getByText(/YOURS/)).toBeTruthy()
+  })
+
+  // QA finding 3/14's family, not confined to Party: `ready` told "in flight"
+  // from "done" apart but not "done because it answered" from "done because it
+  // gave up", so a dropped request rendered "Your DM has not shown the table
+  // anything" as fact, on a reader's own history. This test fails against the
+  // pre-fix code because that sentence rendered whenever `nights` was empty,
+  // regardless of why.
+  it('does not say nothing has been shown when the load failed -- it says the request failed', async () => {
+    nights = []
+    failing = true
+    render(<LogPage />)
+    await screen.findByText(/couldn.t reach the table/i)
+    expect(screen.queryByText(/nothing yet/i)).toBeNull()
+    expect(screen.queryByText(/TypeError/)).toBeNull()
   })
 })

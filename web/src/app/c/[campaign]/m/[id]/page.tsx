@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams } from 'next/navigation'
 
 import { Shell } from '@/components/product/Shell'
-import { tableAPI, type Found, type MapRow, type Pin } from '@/lib/api'
+import { describeFailure, tableAPI, type Found, type MapRow, type Pin } from '@/lib/api'
 import { CHROME, SOURCE } from '@/lib/palette'
 import { useRuns } from '@/lib/role'
 
@@ -59,7 +59,7 @@ export default function MapPage() {
         setPins(r.pins)
         setAsPlayer(r.as_player)
       })
-      .catch((error) => setFailed(String(error)))
+      .catch((error) => setFailed(describeFailure(error)))
   }, [campaign, mapId, preview])
 
   useEffect(loadPins, [loadPins])
@@ -85,14 +85,14 @@ export default function MapPage() {
         setPlacing(null)
         loadPins()
       })
-      .catch((error) => setFailed(String(error)))
+      .catch((error) => setFailed(describeFailure(error)))
   }
 
   const toggleReveal = (pin: Pin) => {
     tableAPI
       .reveal(campaign, mapId, pin.entity_id, !pin.revealed, pin.as_name ?? '')
       .then(loadPins)
-      .catch((error) => setFailed(String(error)))
+      .catch((error) => setFailed(describeFailure(error)))
   }
 
   return (

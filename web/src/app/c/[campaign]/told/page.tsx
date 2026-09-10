@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useParams } from 'next/navigation'
 
 import { Shell } from '@/components/product/Shell'
-import { tableAPI, type Found, type Grant } from '@/lib/api'
+import { describeFailure, tableAPI, type Found, type Grant } from '@/lib/api'
 import { SOURCE, SOURCE_GLYPH } from '@/lib/palette'
 
 /**
@@ -38,7 +38,7 @@ export default function ToldPage() {
     tableAPI
       .revealed(campaign)
       .then((r) => setGrants(r.revealed))
-      .catch((error) => setFailed(String(error).replace(/^Error:\s*/, '')))
+      .catch((error) => setFailed(describeFailure(error)))
   }, [campaign])
 
   useEffect(load, [load])
@@ -59,7 +59,7 @@ export default function ToldPage() {
   const shown = q.trim() ? found.filter((f) => !told.has(f.entity_id)) : []
 
   const act = (call: Promise<unknown>) =>
-    call.then(load).catch((error) => setFailed(String(error).replace(/^Error:\s*/, '')))
+    call.then(load).catch((error) => setFailed(describeFailure(error)))
 
   return (
     <Shell campaign={campaign} section="told">
@@ -140,7 +140,7 @@ export default function ToldPage() {
           ))}
         </ul>
 
-        {grants.length === 0 && (
+        {grants.length === 0 && !failed && (
           <p className="mt-4 text-ui text-ink-faint">
             You have told them nothing yet.
           </p>

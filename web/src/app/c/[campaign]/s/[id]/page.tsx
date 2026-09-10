@@ -10,7 +10,7 @@ import { Reveal } from '@/components/product/Reveal'
 import { Shell } from '@/components/product/Shell'
 import { StoredBlock } from '@/components/product/StoredBlock'
 import { WriteBlock } from '@/components/product/WriteBlock'
-import { labAPI, type EntityRead, type GeneratedReply, type SectionRead } from '@/lib/api'
+import { describeFailure, labAPI, type EntityRead, type GeneratedReply, type SectionRead } from '@/lib/api'
 import { EMPHASIS_MARK, readingBlocks, withEmphasis } from '@/lib/reading'
 import { useRuns } from '@/lib/role'
 import {
@@ -106,7 +106,7 @@ export default function SectionPage() {
     labAPI
       .section(sectionId, campaign)
       .then((found) => !cancelled && setSection(found))
-      .catch((error) => !cancelled && setFailed(String(error)))
+      .catch((error) => !cancelled && setFailed(describeFailure(error)))
     return () => {
       cancelled = true
     }
@@ -161,7 +161,7 @@ export default function SectionPage() {
         // words they had already typed with it.
         if (draftRequest.current !== id) return
         setMaterial(null)
-        setDraftFailed(String(error).replace(/^Error:\s*/, ''))
+        setDraftFailed(describeFailure(error))
       })
       .finally(() => {
         if (draftRequest.current !== id) return

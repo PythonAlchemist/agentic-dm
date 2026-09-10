@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { Door } from '@/components/Door'
 import { Shell } from '@/components/product/Shell'
-import { auth, labAPI, tableAPI, type BookRow, type CampaignInfo } from '@/lib/api'
+import { auth, describeFailure, labAPI, tableAPI, type BookRow, type CampaignInfo } from '@/lib/api'
 
 /**
  * The way in: pick a table.
@@ -73,7 +73,7 @@ export default function Home() {
     tableAPI
       .createTable(slug, name.trim(), book)
       .then((made) => router.push(`/c/${made.slug}`))
-      .catch((error) => setFailed(String(error).replace(/^Error:\s*/, '')))
+      .catch((error) => setFailed(describeFailure(error)))
   }
 
   if (locked === null) return <div className="h-full bg-ground" />
