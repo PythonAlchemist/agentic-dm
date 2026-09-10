@@ -103,6 +103,14 @@ write is attributed. This answers the question players actually ask — *"who
 just changed this?"* — and not *"show me the history of my hit points."* If the
 finer question turns out to matter, §8 records the upgrade path.
 
+**THE DM NEEDS SOMEWHERE TO DO IT.** The write authority is only half the
+decision; a DM who can change hit points solely by hand-crafting an HTTP request
+has not been given the thing this section grants. The DM's Party room already
+lists the table — that is where damage gets marked, because it is the screen
+showing everyone at once, which is what "take twelve damage" needs. Inline, on
+each character's row. Nothing elaborate: the number, editable, stamped like any
+other write.
+
 **Nobody else, ever.** Another player at the same table may READ a character's
 vitals — the party knows each other's hit points, and the earlier spec's Party
 room shows exactly that — but may not write them. A reader with no seat at this
@@ -144,29 +152,47 @@ is currently playing is not the DM's call, even though their hit points are.
 
 `backend/graph/operations.py` carries an older, property-based player/character
 subsystem built on `(:Entity {entity_type: 'PC'})` and
-`(:Entity {entity_type: 'PLAYER'})` rather than on labels. Five functions:
-`link_player_to_character`, `get_player_characters`, `set_active_character`,
-`record_session_attendance`, `get_session_attendees`.
+`(:Entity {entity_type: 'PLAYER'})` rather than on labels. **Eleven functions**,
+in two groups:
 
-**Nothing calls any of them.** Verified by grep across `backend/`, `tests/` and
-`web/src`: zero call sites. The single hit outside `operations.py` is a
-DOCSTRING in `backend/agents/tools.py:535` — *"session_attendees: List of
-players from get_session_attendees()"* — describing a parameter's provenance in
-prose. It is not a call, and it must be corrected when the function goes, or
-the deletion leaves a dangling reference pointing at nothing.
+*On the `PLAYS_AS` character shape, which this design replaces —* `get_player`,
+`get_campaign_players`, `link_player_character`, `get_player_characters`,
+`set_active_character`, `create_player_character`, `record_session_attendance`,
+`get_session_attendees`.
+
+*On the old `PLAYER` entity shape, dead but not this design's business —*
+`create_player`, `list_players`, `add_player_to_campaign`. Leave them; note them.
+
+**All eleven have zero callers outside `operations.py`.** The functions in the
+first group cross-reference each other internally, which is not the same claim
+as being used. The single external hit is a DOCSTRING at
+`backend/agents/tools.py:535` — *"session_attendees: List of players from
+get_session_attendees()"* — describing a parameter's provenance in prose. It is
+not a call, and correcting it is part of the deletion or the prose is left
+pointing at nothing.
+
+A CORRECTION WORTH RECORDING, because the method matters more than the fact:
+an earlier draft of this section named the function `link_player_to_character`
+and claimed zero call sites "verified by grep". The function is called
+`link_player_character`. Grepping the wrong name returns zero hits and reads
+exactly like confirmation — a check that cannot fail, of the same family as a
+test that passes on an empty list. The counts above were re-derived by
+enumerating the actual `def` lines first and grepping each name found, rather
+than grepping names assumed.
 
 This apparatus predates the `:Entity:PC` label convention this design uses. Left
 in place it would mislead the next reader into building against the wrong
-shape — which is exactly the trap this design nearly fell into, since the
-inventory code's `IS_PC` and this dead code disagree about what a PC even is.
+shape — the inventory code's `IS_PC` and this dead code disagree about what a
+PC even is.
 
-Delete the functions and the `PLAYS_AS` enum entry. Add `PLAYS` to
-`RelationshipType` and to `backend/agents/generator.py`'s denylist for the
-reason already recorded there — `ATTENDED`, `PLAYS_AS` and their kind are
-runtime state, not authored world, and a generator must not invent them.
-`tests/test_agents/test_generator.py` names `PLAYS_AS` in FOUR places — a
-docstring, a set membership assertion, a fixture edge and a dropped-edge
-assertion (lines 418, 422, 437, 439) — and all four move with it.
+Delete the first group and the `PLAYS_AS` enum entry
+(`backend/graph/schema.py:109,161`). Add `PLAYS` to `RelationshipType` and to
+`backend/agents/generator.py`'s denylist for the reason already recorded there:
+`ATTENDED`, `PLAYS_AS` and their kind are runtime state, not authored world, and
+a generator must not invent them. `tests/test_agents/test_generator.py` names
+`PLAYS_AS` in four places — a docstring, a set-membership assertion, a fixture
+edge and a dropped-edge assertion (lines 418, 422, 437, 439) — and all four move
+with it.
 
 ## 8. Out of scope, deliberately
 
