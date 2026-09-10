@@ -1,0 +1,183 @@
+"""The character claim, and the vitals apparatus hanging off it."""
+
+import pytest
+
+from backend.campaign import characters, inventory, roles
+from backend.core.database import neo4j_session
+
+SLUG = "test-pc-shape"
+
+#: Named, not prefixed -- the ruling `tests/test_api/test_rooms.py` records.
+MINTED_ENTITY_IDS = [
+    f"hb:{SLUG}:vex-of-the-coast",
+    f"hb:{SLUG}:mira",
+    f"hb:{SLUG}:bran",
+    "pc-shape-dagger",
+    f"hb:{SLUG}:the-party",
+]
+
+
+@pytest.fixture
+def table():
+    with neo4j_session() as s:
+        s.run("MERGE (c:Campaign {slug:$slug}) SET c.name = 'PC Shape Test'",
+              {"slug": SLUG})
+        s.execute_write(lambda tx: roles.seat(tx, slug=SLUG, reader="kira",
+                                              role=roles.PLAYER))
+        s.execute_write(lambda tx: roles.seat(tx, slug=SLUG, reader="brannock",
+                                              role=roles.PLAYER))
+    yield SLUG
+    with neo4j_session() as s:
+        s.run(
+            "MATCH (c:Campaign {slug:$slug}) "
+            "OPTIONAL MATCH (p:Player {campaign:$slug}) "
+            "OPTIONAL MATCH (v:Vitals {campaign:$slug}) "
+            "OPTIONAL MATCH (orphan:Entity) WHERE orphan.id IN $ids "
+            "DETACH DELETE c, p, v, orphan",
+            {"slug": SLUG, "ids": MINTED_ENTITY_IDS},
+        )
+
+
+def _mint(s, name="Vex of the Coast", player="kira", hp_max=27):
+    return s.execute_write(lambda tx: characters.create(
+        tx, slug=SLUG, player=player, name=name, hp_max=hp_max,
+        by=player, at="2026-09-10T00:00:00+00:00"))
+
+
+@pytest.mark.neo4j
+def test_a_minted_pc_has_the_shape_the_inventory_code_expects(table):
+    with neo4j_session() as s:
+        made = _mint(s)
+        assert made["id"] == f"hb:{SLUG}:vex-of-the-coast"
+        row = s.run(
+            "MATCH (pc:Entity:PC {id:$id}) RETURN pc.campaign AS campaign, "
+            "pc.plane AS plane, pc.name AS name", {"id": made["id"]}).single()
+        assert row["campaign"] == SLUG
+        assert row["plane"] == "campaign"
+        assert row["name"] == "Vex of the Coast"
+
+
+@pytest.mark.neo4j
+def test_vitals_is_apparatus_with_no_plane_and_a_campaign(table):
+    with neo4j_session() as s:
+        made = _mint(s)
+        row = s.run(
+            "MATCH (:Entity:PC {id:$id})-[:VITALS]->(v:Vitals) "
+            "RETURN v.plane AS plane, v.campaign AS campaign, "
+            "v.hp_current AS hp, v.hp_max AS hp_max, v.by AS by",
+            {"id": made["id"]}).single()
+        assert row["plane"] is None
+        assert row["campaign"] == SLUG
+        assert row["hp"] == 27 and row["hp_max"] == 27
+        assert row["by"] == "kira"
+
+
+@pytest.mark.neo4j
+def test_is_pc_and_pc_holds_accept_a_real_minted_pc(table):
+    """Both predicates have only ever seen fixtures; this is their first
+    real node -- the sentence spec §9 asks for verbatim."""
+    with neo4j_session() as s:
+        made = _mint(s)
+        assert s.execute_write(lambda tx: inventory.of_this_table(
+            tx, slug=SLUG, holder=made["id"]))
+        s.run("MERGE (:Entity:ITEM {id:'pc-shape-dagger', plane:'canon', "
+              "name:'dagger'})")
+        s.execute_write(lambda tx: inventory.give(
+            tx, slug=SLUG, item="pc-shape-dagger", holder=made["id"]))
+        assert s.execute_write(lambda tx: inventory.pc_holds(
+            tx, slug=SLUG, item="pc-shape-dagger"))
+
+
+def _actives(s, reader="kira"):
+    return s.run(
+        "MATCH (:Player {reader:$reader, campaign:$slug})-[r:PLAYS]->(pc:Entity:PC) "
+        "WHERE r.active RETURN collect(pc.id) AS ids",
+        {"reader": reader, "slug": SLUG}).single()["ids"]
+
+
+@pytest.mark.neo4j
+def test_the_first_character_is_active_and_the_second_is_not(table):
+    with neo4j_session() as s:
+        first = _mint(s)
+        assert first["active"] is True
+        second = _mint(s, name="Mira", hp_max=9)
+        assert second["active"] is False
+        assert _actives(s) == [first["id"]]
+
+
+@pytest.mark.neo4j
+def test_switching_keeps_exactly_one_active(table):
+    with neo4j_session() as s:
+        _mint(s)
+        second = _mint(s, name="Mira", hp_max=9)
+        s.execute_write(lambda tx: characters.set_active(
+            tx, slug=SLUG, reader="kira", pc=second["id"]))
+        assert _actives(s) == [second["id"]]
+
+
+@pytest.mark.neo4j
+def test_activating_somebody_elses_pc_refuses_and_clears_nothing(table):
+    with neo4j_session() as s:
+        mine = _mint(s)
+        other = _mint(s, name="Bran", player="brannock", hp_max=12)
+        with pytest.raises(ValueError):
+            s.execute_write(lambda tx: characters.set_active(
+                tx, slug=SLUG, reader="kira", pc=other["id"]))
+        # THE CHECK AND THE CLEAR ARE ONE QUERY: a refused switch must not
+        # have already stripped the caller's own active edge.
+        assert _actives(s) == [mine["id"]]
+
+
+@pytest.mark.neo4j
+def test_write_state_stamps_by_and_at_and_rejects_junk(table):
+    with neo4j_session() as s:
+        made = _mint(s)
+        got = s.execute_write(lambda tx: characters.write_state(
+            tx, slug=SLUG, pc=made["id"], fields={"hp_current": 15},
+            by="the-dm", at="2026-09-10T01:00:00+00:00"))
+        assert got["vitals"]["hp_current"] == 15
+        row = s.execute_write(lambda tx: characters.one(
+            tx, slug=SLUG, pc=made["id"]))
+        assert row["by"] == "the-dm"
+        with pytest.raises(ValueError):
+            s.execute_write(lambda tx: characters.write_state(
+                tx, slug=SLUG, pc=made["id"], fields={"charisma": 18},
+                by="kira", at=""))
+        with pytest.raises(ValueError):
+            s.execute_write(lambda tx: characters.write_state(
+                tx, slug=SLUG, pc=made["id"], fields={"saves_ok": 4},
+                by="kira", at=""))
+
+
+@pytest.mark.neo4j
+def test_roster_groups_every_character_under_its_seat(table):
+    with neo4j_session() as s:
+        _mint(s)
+        _mint(s, name="Mira", hp_max=9)
+        _mint(s, name="Bran", player="brannock", hp_max=12)
+        rows = s.execute_write(lambda tx: characters.roster(tx, slug=SLUG))
+    assert [(r["player"], r["name"]) for r in rows] == [
+        ("brannock", "Bran"), ("kira", "Mira"), ("kira", "Vex of the Coast")]
+    assert sum(1 for r in rows if r["active"]) == 2  # one per seat
+
+
+@pytest.mark.neo4j
+def test_an_unseated_player_and_a_duplicate_name_both_refuse(table):
+    with neo4j_session() as s:
+        with pytest.raises(ValueError):
+            _mint(s, player="nobody-here")
+        _mint(s)
+        with pytest.raises(ValueError):
+            _mint(s)  # same name, same table -> same id
+
+
+@pytest.mark.neo4j
+def test_delete_campaign_sweeps_the_vitals(table):
+    from backend.campaign import store
+
+    with neo4j_session() as s:
+        _mint(s)
+        s.execute_write(lambda tx: store.delete_campaign(tx, SLUG))
+        n = s.run("MATCH (v:Vitals {campaign:$slug}) RETURN count(v) AS n",
+                  {"slug": SLUG}).single()["n"]
+        assert n == 0

@@ -236,7 +236,7 @@ ARTIFACT_LABEL = "Artifact"
 #: entity the book asserts" and gets an image node back has been surprised; a
 #: query that names this set has decided.
 APPARATUS_LABELS = frozenset(
-    {"SessionMemory", "Player", "Session", "Asset", "Map", "Sitting"}
+    {"SessionMemory", "Player", "Session", "Asset", "Map", "Sitting", "Vitals"}
 )
 
 #: EVERY LABEL A CAMPAIGN MINTS, and therefore every label `delete_campaign`
@@ -256,6 +256,7 @@ CAMPAIGN_OWNED_LABELS: tuple[str, ...] = (
     "Asset",
     "Map",
     "Sitting",
+    "Vitals",
 )
 
 #: SET WHEN NO SECTION OF THE BOOK NAMES AN ENTITY, and absent otherwise.

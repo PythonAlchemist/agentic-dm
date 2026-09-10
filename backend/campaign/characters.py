@@ -1,0 +1,194 @@
+"""Who a seat plays, and the numbers a Thursday moves.
+
+YOU `PLAYS_IN` A TABLE; YOU `PLAYS` A CHARACTER. `roles.py` states the first
+half: a `:Player` is a seat, apparatus, not the character they play. This
+module supplies the second half -- the `:Entity:PC` in the campaign plane that
+`inventory.py`'s `IS_PC` has matched against since before one existed.
+
+IDENTITY IS PLANED; VITALS ARE NOT. A character existing in this campaign is a
+claim about the world (`plane:'campaign'`, id `hb:<slug>:<name-slug>`, the
+shape every campaign mint wears). Its current hit points are table
+bookkeeping, so they live on a separate `:Vitals` apparatus node with no
+`plane` -- the same rule `:Player`, `:Session` and `:Asset` follow, recorded
+in `schema.APPARATUS_LABELS`. Mixing both on one node would make every
+plane-scoped query know which half it meant. `:Vitals` carries `campaign` so
+`delete_campaign` sweeps it from `CAMPAIGN_OWNED_LABELS` like everything else
+a table mints.
+
+EXACTLY ONE ACTIVE PER (PLAYER, CAMPAIGN), ENFORCED IN THE WRITE. Setting one
+active clears the others in the same statement, so the invariant cannot
+drift; creating a seat's first character makes it active, because a seat with
+characters and no active one is a bug, not a state.
+
+ONE STAMP PER NODE, PER WRITE. `by`/`at` answer "who just changed this?", not
+"show me the history" -- the spec records the append-only upgrade path if the
+finer question ever matters.
+"""
+
+from __future__ import annotations
+
+from backend.campaign.homebrew import slugify
+from backend.campaign.model import mint_id
+
+#: The whole surface a state write may touch. A key outside this set is
+#: refused, not ignored -- silently dropping a typo'd field would make "my
+#: heal didn't land" a bug that looks like a rules disagreement.
+WRITABLE = frozenset({
+    "hp_current", "hp_max", "temp", "hit_dice_left",
+    "saves_ok", "saves_fail", "conditions", "notes",
+})
+
+EXISTS = """
+MATCH (pc:Entity {id:$id}) RETURN count(pc) AS n
+"""
+
+#: A `MATCH` on the campaign AND the seat, never a `MERGE` -- the ruling
+#: `ownership.claim`, `roles.seat` and `inventory.ensure_party` all make: a
+#: typo must not conjure a table, and a character must hang under a chair
+#: that exists. `actives` is counted BEFORE the create, so the first
+#: character a seat ever gets is born active and later ones are not.
+CREATE = """
+MATCH (c:Campaign {slug:$slug})
+MATCH (p:Player {reader:$player, campaign:$slug})
+OPTIONAL MATCH (p)-[o:PLAYS]->(:Entity:PC) WHERE o.active
+WITH p, count(o) AS actives
+CREATE (pc:Entity:PC {id:$id, name:$name, campaign:$slug, plane:'campaign',
+                      status:'authored', kind:'pc'})
+CREATE (v:Vitals {campaign:$slug, hp_current:$hp_max, hp_max:$hp_max, temp:0,
+                  hit_dice_left:0, saves_ok:0, saves_fail:0, conditions:[],
+                  notes:'', by:$by, at:$at})
+CREATE (pc)-[:VITALS]->(v)
+CREATE (p)-[:PLAYS {active: actives = 0}]->(pc)
+RETURN pc.id AS id, pc.name AS name, actives = 0 AS active
+"""
+
+#: THE CHECK AND THE CLEAR ARE ONE QUERY. The first MATCH proves the reader
+#: plays the target; if it fails, the SET never runs, so a refused switch
+#: cannot strip the caller's own active edge on its way to refusing.
+SET_ACTIVE = """
+MATCH (p:Player {reader:$reader, campaign:$slug})
+      -[:PLAYS]->(target:Entity:PC {id:$pc, campaign:$slug})
+WITH p, target
+MATCH (p)-[r:PLAYS]->(pc:Entity:PC)
+SET r.active = (pc.id = $pc)
+WITH DISTINCT target
+RETURN target.id AS id, target.name AS name
+"""
+
+WRITE_STATE = """
+MATCH (:Entity:PC {id:$pc, campaign:$slug})-[:VITALS]->(v:Vitals)
+SET v += $fields, v.by = $by, v.at = $at
+RETURN v{.hp_current, .hp_max, .temp, .hit_dice_left, .saves_ok,
+         .saves_fail, .conditions, .notes} AS vitals
+"""
+
+ROSTER = """
+MATCH (p:Player {campaign:$slug})-[r:PLAYS]->(pc:Entity:PC {campaign:$slug})
+MATCH (pc)-[:VITALS]->(v:Vitals)
+RETURN p.reader AS player, coalesce(r.active, false) AS active,
+       pc.id AS id, pc.name AS name,
+       v{.hp_current, .hp_max, .temp, .hit_dice_left, .saves_ok,
+         .saves_fail, .conditions, .notes} AS vitals
+ORDER BY p.reader, pc.name
+"""
+
+ONE = """
+MATCH (p:Player {campaign:$slug})-[r:PLAYS]->(pc:Entity:PC {id:$pc, campaign:$slug})
+MATCH (pc)-[:VITALS]->(v:Vitals)
+RETURN p.reader AS player, coalesce(r.active, false) AS active,
+       pc.id AS id, pc.name AS name,
+       v{.hp_current, .hp_max, .temp, .hit_dice_left, .saves_ok,
+         .saves_fail, .conditions, .notes} AS vitals,
+       v.by AS by, v.at AS at
+"""
+
+PLAYER_OF = """
+MATCH (p:Player {campaign:$slug})-[:PLAYS]->(:Entity:PC {id:$pc, campaign:$slug})
+RETURN p.reader AS player
+"""
+
+
+def create(tx, *, slug: str, player: str, name: str, hp_max: int,
+           by: str, at: str) -> dict:
+    """Mint a character under a seat. The seat's first one is born active."""
+    if not name.strip():
+        raise ValueError("a character needs a name")
+    if hp_max < 1:
+        raise ValueError("a character needs at least 1 hit point to exist")
+    pc_id = mint_id(slug, slugify(name))
+    if tx.run(EXISTS, {"id": pc_id}).single()["n"]:
+        raise ValueError(
+            f"{pc_id} already exists in this campaign. Rename it, or delete "
+            "the existing one first -- nothing was written.")
+    row = tx.run(CREATE, {"slug": slug, "player": player, "id": pc_id,
+                          "name": name, "hp_max": hp_max,
+                          "by": by, "at": at}).single()
+    if row is None:
+        raise ValueError(f"no seat for {player!r} at table {slug!r}")
+    return dict(row)
+
+
+def set_active(tx, *, slug: str, reader: str, pc: str) -> dict:
+    """Choose which of THIS reader's characters is the one they are playing.
+
+    Clears the siblings in the same write, so exactly-one-active cannot
+    drift; refuses -- without clearing anything -- when the reader does not
+    play the named character. Which character a person is playing is not the
+    DM's call, so there is deliberately no DM override here.
+    """
+    row = tx.run(SET_ACTIVE, {"slug": slug, "reader": reader, "pc": pc}).single()
+    if row is None:
+        raise ValueError(f"{reader!r} does not play {pc!r} at table {slug!r}")
+    return dict(row)
+
+
+def _clean(fields: dict) -> dict:
+    """Refuse anything a vitals write may not say, loudly."""
+    unknown = set(fields) - WRITABLE
+    if unknown:
+        raise ValueError(f"not vitals fields: {sorted(unknown)}")
+    if not fields:
+        raise ValueError("nothing to write")
+    for key in ("hp_current", "hp_max", "temp", "hit_dice_left",
+                "saves_ok", "saves_fail"):
+        if key in fields and not isinstance(fields[key], int):
+            raise ValueError(f"{key} must be a whole number")
+    for key in ("saves_ok", "saves_fail"):
+        if key in fields and not 0 <= fields[key] <= 3:
+            raise ValueError(f"{key} is death saves: 0 to 3")
+    if "conditions" in fields and not (
+            isinstance(fields["conditions"], list)
+            and all(isinstance(c, str) for c in fields["conditions"])):
+        raise ValueError("conditions is a list of words")
+    if "notes" in fields and not isinstance(fields["notes"], str):
+        raise ValueError("notes is text")
+    return fields
+
+
+def write_state(tx, *, slug: str, pc: str, fields: dict, by: str,
+                at: str) -> dict:
+    """Write vitals, stamping who and when -- the obligation §4 attaches to
+    letting a DM move somebody else's numbers."""
+    row = tx.run(WRITE_STATE, {"slug": slug, "pc": pc,
+                               "fields": _clean(dict(fields)),
+                               "by": by, "at": at}).single()
+    if row is None:
+        raise ValueError(f"no character {pc!r} at table {slug!r}")
+    return dict(row)
+
+
+def roster(tx, *, slug: str) -> list[dict]:
+    """Every character at the table, under the seat that plays it."""
+    return [dict(r) for r in tx.run(ROSTER, {"slug": slug})]
+
+
+def one(tx, *, slug: str, pc: str) -> dict | None:
+    """One character with vitals and the attribution stamp."""
+    row = tx.run(ONE, {"slug": slug, "pc": pc}).single()
+    return dict(row) if row else None
+
+
+def player_of(tx, *, slug: str, pc: str) -> str:
+    """Whose seat this character hangs under -- the write-authority anchor."""
+    row = tx.run(PLAYER_OF, {"slug": slug, "pc": pc}).single()
+    return str(row["player"]) if row else ""
