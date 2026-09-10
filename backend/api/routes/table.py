@@ -32,6 +32,7 @@ from backend import player
 from backend.api.routes.homebrew import dm_only, guard
 from backend.campaign import (
     assets,
+    characters,
     identity,
     inventory,
     maps,
@@ -1109,6 +1110,140 @@ def drop_item(http: Request, request: GiveRequest) -> dict:
         return {"dropped": session.execute_write(lambda tx: inventory.drop(
             tx, slug=request.campaign, item=request.item,
             holder=request.holder, at_session=request.at_session))}
+
+
+# ------------------------------------------------------------ characters
+
+
+class CharacterRequest(BaseModel):
+    campaign: str
+    name: str = ""
+    hp_max: int = 0
+    #: The seat the character hangs under; empty means the caller's own.
+    #: Naming somebody else's seat is the DM's move alone -- and the field is
+    #: NOT called `reader`, because the ownership sweep forbids these routes
+    #: reading a reader off the body, which is exactly right: WHO is acting
+    #: comes from the gate; whose SEAT gets the character is the DM's input.
+    player: str = ""
+    pc: str = ""
+
+
+def _at_this_table(http: Request, campaign: str) -> str:
+    """Membership, the predicate `roles.tables_for` already answers: does this
+    reader belong at THIS table -- by ownership or by either chair.
+
+    A reader with no seat gets nothing (spec §4). The unidentified reader of
+    an open deployment is let through, the same ruling `_for_player` makes:
+    with `ACCESS_TOKENS` unset there is one person at the machine and it is
+    their table.
+    """
+    reader = _reader(http)
+    if not reader:
+        return ""
+    with read_only_session() as session:
+        mine = roles.tables_for(session, reader=reader)
+    if campaign not in mine:
+        raise HTTPException(status_code=403,
+                            detail="you have no seat at this table")
+    return reader
+
+
+def _may_mint(http: Request, campaign: str, seat_for: str) -> str:
+    """Own seat, freely; another seat's is the DM's move alone (spec §6).
+
+    A THIRD DOOR BESIDE `guard` AND `_may_move`, not a route that skipped
+    them: minting your own character needs no ownership claim on the table
+    at all, so the fast path here is a plain identity comparison against the
+    reader the gate identified. Naming somebody ELSE's seat in `player`
+    falls through to `dm_only` -- the same second-door shape `_may_move`
+    uses beside `guard` -- so a non-DM caller doing that is refused by a REAL
+    check on the caller's chair, not by the route trusting its own body.
+    Requiring ownership here instead would mean only the DM could ever have
+    a character, which is why this earns a place in `OWNERSHIP_CHECKS`
+    beside `guard` rather than being folded into `PLAYER_WRITES`: this
+    route's write is not narrowed to a single property on an edge keyed to
+    the reader, it names an arbitrary seat, so the write sweep's usual
+    exemption is the wrong tool and a real authority check is the right one.
+    """
+    reader = _reader(http)
+    if seat_for and seat_for != reader:
+        dm_only(http, campaign,
+               why="only the DM may make a character for another seat")
+    elif not reader:
+        raise HTTPException(
+            status_code=401,
+            detail="a character needs a seat, and this deployment has not "
+                   "identified you; name one in `player`")
+    return reader
+
+
+def _shaped(row: dict, *, reader: str, as_dm: bool) -> dict:
+    """One character's wire shape.
+
+    `mine` AND `by_me` ARE COMPUTED HERE, AGAINST THE EXACT READER, because
+    the names handed out are display-shaped for a non-DM (`_seat_name`, the
+    /seats ruling) and a local part cannot be compared to an email on the
+    client. The DM keeps exact reader strings for the reason /seats gives:
+    administering seats needs them.
+    """
+    shaped = dict(row)
+    shaped["mine"] = bool(reader) and row["player"] == reader
+    if "by" in shaped:
+        shaped["by_me"] = bool(reader) and shaped["by"] == reader
+        if not as_dm:
+            shaped["by"] = _seat_name(shaped["by"] or "")
+    if not as_dm:
+        shaped["player"] = _seat_name(row["player"])
+    return shaped
+
+
+@router.post("/character")
+def create_character(http: Request, request: CharacterRequest) -> dict:
+    """Mint a character and its vitals under a seat; the seat's first is
+    born active.
+
+    OWN SEAT, OR THE DM (spec §6), enforced by `_may_mint`. A player creates
+    for themselves; only the DM may name another seat in `player`.
+    """
+    reader = _may_mint(http, request.campaign, request.player)
+    seat_for = request.player or reader
+    try:
+        with neo4j_session() as session:
+            return session.execute_write(lambda tx: characters.create(
+                tx, slug=request.campaign, player=seat_for,
+                name=request.name.strip(), hp_max=request.hp_max,
+                by=reader, at=now_iso()))
+    except ValueError as bad:
+        raise HTTPException(status_code=400, detail=str(bad)) from bad
+
+
+@router.get("/characters")
+def list_characters(http: Request, campaign: str) -> dict:
+    """Every character at the table, grouped under its seat -- any seat may
+    read it: the party knows each other's hit points."""
+    reader = _at_this_table(http, campaign)
+    with read_only_session() as session:
+        as_dm = player.audience(
+            session, slug=campaign, reader=reader) == player.DM
+        rows = characters.roster(session, slug=campaign)
+    return {"characters": [
+        _shaped(r, reader=reader, as_dm=as_dm) for r in rows]}
+
+
+@router.get("/character")
+def read_character(http: Request, campaign: str, pc: str) -> dict:
+    """One character with vitals and attribution. The room renders `by`/`at`
+    whenever the last writer was not the reader looking -- `by_me` is that
+    comparison, made server-side where the exact reader still exists."""
+    reader = _at_this_table(http, campaign)
+    with read_only_session() as session:
+        as_dm = player.audience(
+            session, slug=campaign, reader=reader) == player.DM
+        row = characters.one(session, slug=campaign, pc=pc)
+    if row is None:
+        raise HTTPException(status_code=404,
+                            detail=f"no character {pc!r} at this table")
+    return _shaped(row, reader=reader, as_dm=as_dm)
 
 
 # --------------------------------------------------------------- images

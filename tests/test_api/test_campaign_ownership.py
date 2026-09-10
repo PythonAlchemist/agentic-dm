@@ -57,7 +57,15 @@ READ_ONLY_POSTS: frozenset[str] = frozenset()
 #: function -- so `_may_move` has to be named here directly, the same way
 #: `dm_only` is, rather than the sweep trying to inline every helper a route
 #: might call.
-OWNERSHIP_CHECKS = frozenset({"guard", "dm_only", "_may_move", "may_touch"})
+#:
+#: `_may_mint` IS A FOURTH SUCH FUNCTION. `create_character` lets a player
+#: mint into their own seat with no ownership claim at all, so `guard` is the
+#: wrong question entirely; naming ANOTHER seat in `player` falls through to
+#: `dm_only`, earned below by
+#: `test_may_mint_still_asks_the_ownership_question` the same way `_may_move`
+#: is earned by `test_the_second_door_still_falls_through_to_the_guard`.
+OWNERSHIP_CHECKS = frozenset({"guard", "dm_only", "_may_move", "may_touch",
+                              "_may_mint"})
 
 #: Writes a PLAYER is supposed to be able to make to a table they do not own.
 #:
@@ -141,6 +149,33 @@ class TestEveryWriteRouteIsGuarded:
             "_may_move no longer falls through to guard -- every route calling it "
             "is now unguarded, and the sweep above cannot see that"
         )
+
+    def test_may_mint_still_asks_the_ownership_question(self):
+        """`_may_mint` is a fourth door beside `guard`, `dm_only` and
+        `_may_move`: minting your own seat needs no ownership claim at all,
+        so its fast path is a plain identity comparison -- naming ANOTHER
+        seat is the part that must be a real check, and that part falls
+        through to `dm_only`. Gut that fall-through and a player could mint
+        a character under any seat at the table while the sweep above stays
+        green, because it only asks whether the NAME `_may_mint` appears in
+        the route -- the same blind spot `_may_move`'s earning test closes
+        for `guard`.
+        """
+        tree = ast.parse(
+            Path("backend/api/routes/table.py").read_text(encoding="utf-8"))
+        bodies = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "_may_mint"
+        ]
+        assert len(bodies) == 1, "_may_mint is named in OWNERSHIP_CHECKS but not defined"
+        calls = {
+            n.func.id for n in ast.walk(bodies[0])
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+        }
+        assert "dm_only" in calls, (
+            "_may_mint no longer falls through to dm_only -- a player could "
+            "mint a character under any seat while the sweep above stays "
+            "green")
 
     def test_may_touch_still_asks_the_ownership_question(self):
         """`may_touch` is in OWNERSHIP_CHECKS only because its body applies
@@ -278,9 +313,18 @@ class TestEveryRouteKnowsItsCaller:
 #: above) to actually reach a real caller check -- the same earning
 #: `test_may_touch_still_asks_the_ownership_question` already requires of
 #: `may_touch`.
+#:
+#: `_at_this_table` is a third indirection: membership via `roles.tables_for`,
+#: earned below by `test_at_this_table_still_asks_who_is_calling`.
+#:
+#: `_may_mint` is a fourth: `create_character` calls it, not `_reader`,
+#: directly -- it is already earned above, for `OWNERSHIP_CHECKS`, by
+#: `test_may_mint_still_asks_the_ownership_question`, the same way
+#: `_may_move`'s single earning test above covers its membership in both
+#: sets.
 CALLER_CHECKS = frozenset({
     "dm_only", "guard", "may_touch", "_reader", "reader_of", "audience",
-    "may_see", "_for_player", "_may_move",
+    "may_see", "_for_player", "_may_move", "_at_this_table", "_may_mint",
 })
 
 #: A route that takes a `Request` and calls nothing in `CALLER_CHECKS`, kept
@@ -360,6 +404,26 @@ class TestEveryRouteThatCanAskActuallyDoes:
         assert "_reader" in calls, (
             "_for_player no longer calls _reader -- the sweep cannot see "
             "that through the routes that call it")
+
+    def test_at_this_table_still_asks_who_is_calling(self):
+        """`_at_this_table` is in `CALLER_CHECKS` only because its body calls
+        `_reader` and refuses a reader with no claim on the table. Hollow it
+        out and the character reads go unguarded while the sweep stays
+        green."""
+        tree = ast.parse(
+            Path("backend/api/routes/table.py").read_text(encoding="utf-8"))
+        bodies = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "_at_this_table"
+        ]
+        assert len(bodies) == 1, "_at_this_table is named in CALLER_CHECKS but not defined"
+        calls = {
+            n.func.id for n in ast.walk(bodies[0])
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+        }
+        assert "_reader" in calls, (
+            "_at_this_table no longer calls _reader -- the sweep cannot see "
+            "through the routes that call it")
 
     def test_the_caller_check_exemptions_still_exist(self):
         # THE EMPTY CASE FIRST, because `set() <= names` is True and this

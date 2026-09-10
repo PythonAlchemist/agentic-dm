@@ -1,0 +1,147 @@
+"""The five character routes: minting, reading, choosing, and who may write."""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.api.main import app
+from backend.campaign import roles
+from backend.core.database import neo4j_session
+
+SLUG = "test-pc-routes"
+
+MINTED_ENTITY_IDS = [
+    f"hb:{SLUG}:vex", f"hb:{SLUG}:mira", f"hb:{SLUG}:bran",
+    f"hb:{SLUG}:the-party",
+]
+
+#: kira and brannock hold seats; the-dm owns the table; stranger holds a
+#: valid token and no seat -- the fourth authority case.
+TOKENS = {"k": "kira", "b": "brannock", "d": "the-dm", "s": "stranger"}
+
+
+@pytest.fixture
+def table(monkeypatch):
+    from backend.api import auth
+
+    with neo4j_session() as s:
+        s.run("MERGE (c:Campaign {slug:$slug}) "
+              "SET c.name = 'PC Routes Test', c.owner = 'the-dm'",
+              {"slug": SLUG})
+        s.execute_write(lambda tx: roles.seat(tx, slug=SLUG, reader="kira",
+                                              role=roles.PLAYER))
+        s.execute_write(lambda tx: roles.seat(tx, slug=SLUG, reader="brannock",
+                                              role=roles.PLAYER))
+    monkeypatch.setattr(auth, "readers", lambda: {"x": "owner"})
+    monkeypatch.setattr(auth, "identify", lambda token: TOKENS.get(token, ""))
+    yield SLUG
+    with neo4j_session() as s:
+        s.run(
+            "MATCH (c:Campaign {slug:$slug}) "
+            "OPTIONAL MATCH (p:Player {campaign:$slug}) "
+            "OPTIONAL MATCH (v:Vitals {campaign:$slug}) "
+            "OPTIONAL MATCH (orphan:Entity) WHERE orphan.id IN $ids "
+            "DETACH DELETE c, p, v, orphan",
+            {"slug": SLUG, "ids": MINTED_ENTITY_IDS},
+        )
+
+
+def _as(token):
+    return {"headers": {"Authorization": f"Bearer {token}"}}
+
+
+def _mint(client, token="k", name="Vex", hp_max=27, player=""):
+    return client.post("/api/table/character", **_as(token),
+                       json={"campaign": SLUG, "name": name,
+                             "hp_max": hp_max, "player": player})
+
+
+@pytest.mark.neo4j
+def test_a_player_mints_their_own_character_and_it_is_active(table):
+    client = TestClient(app)
+    got = _mint(client)
+    assert got.status_code == 200
+    assert got.json() == {"id": f"hb:{SLUG}:vex", "name": "Vex",
+                          "active": True}
+
+
+@pytest.mark.neo4j
+def test_a_player_may_not_mint_for_another_seat_but_the_dm_may(table):
+    client = TestClient(app)
+    refused = _mint(client, token="k", name="Bran", player="brannock")
+    assert refused.status_code == 403
+    made = _mint(client, token="d", name="Bran", hp_max=12, player="brannock")
+    assert made.status_code == 200
+
+
+@pytest.mark.neo4j
+def test_the_roster_shows_every_character_under_its_seat(table):
+    client = TestClient(app)
+    _mint(client)
+    _mint(client, name="Mira", hp_max=9)
+    _mint(client, token="b", name="Bran", hp_max=12)
+    got = client.get(f"/api/table/characters?campaign={SLUG}", **_as("k"))
+    assert got.status_code == 200
+    rows = got.json()["characters"]
+    assert [(r["player"], r["name"]) for r in rows] == [
+        ("brannock", "Bran"), ("kira", "Mira"), ("kira", "Vex")]
+    # TWO CHARACTERS UNDER ONE SEAT BOTH APPEAR -- spec §9's sentence.
+    assert [r["name"] for r in rows if r["player"] == "kira"] == ["Mira", "Vex"]
+    mine = [r for r in rows if r["mine"]]
+    assert {r["name"] for r in mine} == {"Mira", "Vex"}
+    assert rows[0]["vitals"]["hp_max"] == 12
+
+
+@pytest.mark.neo4j
+def test_a_reader_with_no_seat_gets_nothing(table):
+    client = TestClient(app)
+    _mint(client)
+    assert client.get(f"/api/table/characters?campaign={SLUG}",
+                      **_as("s")).status_code == 403
+    assert client.get(
+        f"/api/table/character?campaign={SLUG}&pc=hb:{SLUG}:vex",
+        **_as("s")).status_code == 403
+
+
+@pytest.mark.neo4j
+def test_another_seated_player_may_read_a_characters_vitals(table):
+    client = TestClient(app)
+    _mint(client)
+    got = client.get(
+        f"/api/table/character?campaign={SLUG}&pc=hb:{SLUG}:vex", **_as("b"))
+    assert got.status_code == 200
+    assert got.json()["vitals"]["hp_current"] == 27
+    assert got.json()["mine"] is False
+
+
+@pytest.mark.neo4j
+def test_the_payload_names_seats_without_publishing_addresses(table, monkeypatch):
+    """`_seat_name` shaping, the /seats ruling carried over.
+
+    `monkeypatch` is function-scoped, so this is the same instance the
+    fixture used -- re-patching here layers cleanly and unwinds with it."""
+    from backend.api import auth
+
+    with neo4j_session() as s:
+        s.execute_write(lambda tx: roles.seat(
+            tx, slug=SLUG, reader="kira@example.com", role=roles.PLAYER))
+    auth_map = dict(TOKENS, e="kira@example.com")
+    monkeypatch.setattr(auth, "identify", lambda token: auth_map.get(token, ""))
+    client = TestClient(app)
+    made = client.post("/api/table/character", **_as("e"),
+                       json={"campaign": SLUG, "name": "Mira", "hp_max": 9})
+    assert made.status_code == 200
+    got = client.get(f"/api/table/characters?campaign={SLUG}", **_as("b"))
+    assert "@" not in str(got.json())
+    dm = client.get(f"/api/table/characters?campaign={SLUG}", **_as("d"))
+    assert any(r["player"] == "kira@example.com"
+               for r in dm.json()["characters"])
+
+
+@pytest.mark.neo4j
+def test_an_unknown_character_is_a_404_and_a_nameless_one_a_400(table):
+    client = TestClient(app)
+    assert client.get(
+        f"/api/table/character?campaign={SLUG}&pc=hb:{SLUG}:nobody",
+        **_as("k")).status_code == 404
+    assert _mint(client, name="   ").status_code == 400
+    assert _mint(client, name="Vex", hp_max=0).status_code == 400
