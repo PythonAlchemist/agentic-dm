@@ -25,7 +25,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from backend.api import auth
 from backend import player
@@ -1189,7 +1189,19 @@ def _shaped(row: dict, *, reader: str, as_dm: bool) -> dict:
     shaped = dict(row)
     shaped["mine"] = bool(reader) and row["player"] == reader
     if "by" in shaped:
-        shaped["by_me"] = bool(reader) and shaped["by"] == reader
+        # AN EMPTY READER MATCHING AN EMPTY STAMP IS THE OPEN DEPLOYMENT
+        # SEEING ITS OWN EDIT. `reader` is `""` there for every request
+        # (see `/character/active`'s docstring), and an unstamped write
+        # stamps `by` with that same `""` -- so the single local person's
+        # own write compared `"" == ""` under the old `bool(reader) and`
+        # guard, which short-circuited to False before the comparison ever
+        # ran, and their own damage read as somebody else's. On a GATED
+        # deployment `reader` is never `""` (`ReaderGate` refuses an
+        # unidentified caller before any route runs), so this branch is
+        # unreached there and an empty `by` -- a write stamped before this
+        # design existed, say -- still correctly reads as not-me.
+        shaped["by_me"] = (shaped["by"] == reader) if reader \
+            else shaped["by"] == ""
         if not as_dm:
             shaped["by"] = _seat_name(shaped["by"] or "")
     if not as_dm:
@@ -1255,13 +1267,43 @@ def choose_active_character(http: Request, request: CharacterRequest) -> dict:
     §6). The refusal lives in `characters.set_active`'s MATCH: a pc the
     reader does not play matches nothing, so nothing is cleared and the
     ValueError comes back as the 403.
+
+    THE OPEN DEPLOYMENT NAMES ITS OWN SEAT, THE SAME WAY MINTING DOES.
+    `auth.gated()` false means `ACCESS_TOKENS` is unset and no account
+    exists -- there is one person at the machine, running their own game
+    (the same ruling `_at_this_table` and `_may_mint` make), and `reader`
+    is `""` for every request there because `ReaderGate` never stamps a
+    `scope["reader"]` at all when the deployment is open. Refusing them for
+    being unidentified would mean that person could mint two characters
+    (`_may_mint` already lets them, by naming a seat in `player`) and never
+    switch between them -- the spec's §5 switcher, permanently unreachable
+    on the one deployment shape this codebase is built to run on a laptop
+    with. So on the open deployment the seat comes from `request.player`,
+    the same field `_may_mint` reads to name a seat when nobody is
+    identified.
+
+    THIS DOES NOT WEAKEN THE GATED CASE. `ReaderGate` refuses an
+    unauthenticated request under `/api` before any route runs whenever
+    `auth.gated()` is true, so `reader` is never `""` here on a gated
+    deployment -- `request.player` is never consulted, and own-seat-only
+    (DM included) is exactly what `characters.set_active`'s MATCH already
+    enforced.
     """
     reader = _reader(http)
     if not reader:
-        raise HTTPException(
-            status_code=401,
-            detail="choosing needs somebody to be choosing, and this "
-                   "deployment has not identified you")
+        if auth.gated():
+            raise HTTPException(
+                status_code=401,
+                detail="choosing needs somebody to be choosing, and this "
+                       "deployment has not identified you")
+        # THE OPEN DEPLOYMENT: nobody is identified, so the seat is
+        # whichever one this request names -- see above.
+        reader = request.player
+        if not reader:
+            raise HTTPException(
+                status_code=401,
+                detail="choosing needs a seat, and this deployment has "
+                       "not identified you; name one in `player`")
     try:
         with neo4j_session() as session:
             return session.execute_write(lambda tx: characters.set_active(
@@ -1271,6 +1313,17 @@ def choose_active_character(http: Request, request: CharacterRequest) -> dict:
 
 
 class VitalsRequest(BaseModel):
+    #: FORBID, NOT THE DEFAULT `ignore`. `characters.WRITABLE`'s own docstring
+    #: says a key outside the writable set is "refused, not ignored -- silently
+    #: dropping a typo'd field would make 'my heal didn't land' a bug that
+    #: looks like a rules disagreement." A plain `BaseModel` drops unknown keys
+    #: before `_clean` ever sees them, which is exactly that silent drop: a
+    #: `hp_curent` typo alongside a real field returned 200 with the typo
+    #: discarded and the real field applied. `extra="forbid"` refuses the
+    #: whole request instead, so the typo is a 422 the sender can see rather
+    #: than a heal that quietly did not land.
+    model_config = ConfigDict(extra="forbid")
+
     campaign: str
     pc: str
     hp_current: int | None = None

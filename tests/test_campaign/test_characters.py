@@ -150,6 +150,20 @@ def test_write_state_stamps_by_and_at_and_rejects_junk(table):
 
 
 @pytest.mark.neo4j
+def test_write_state_agrees_with_create_about_a_minimum_hp_max(table):
+    """`create` refuses to mint a character with `hp_max < 1` -- "a character
+    needs at least 1 hit point to exist." `_clean` used to range-check only
+    death saves, so a state write could grant an EXISTING character the exact
+    state minting itself refuses to create. The two must agree."""
+    with neo4j_session() as s:
+        made = _mint(s)
+        with pytest.raises(ValueError, match="at least 1 hit point"):
+            s.execute_write(lambda tx: characters.write_state(
+                tx, slug=SLUG, pc=made["id"], fields={"hp_max": 0},
+                by="kira", at=""))
+
+
+@pytest.mark.neo4j
 def test_roster_groups_every_character_under_its_seat(table):
     with neo4j_session() as s:
         _mint(s)

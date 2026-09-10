@@ -162,6 +162,13 @@ def _clean(fields: dict) -> dict:
     for key in ("saves_ok", "saves_fail"):
         if key in fields and not 0 <= fields[key] <= 3:
             raise ValueError(f"{key} is death saves: 0 to 3")
+    #: AGREEING WITH `create`, which refuses to mint a character with fewer
+    #: than 1 hit point "to exist" -- a state write that let `hp_max` fall to
+    #: 0 or below would grant on an existing character the exact state
+    #: minting itself refuses to create, which is the same fact checked in
+    #: two places and enforced in only one.
+    if "hp_max" in fields and fields["hp_max"] < 1:
+        raise ValueError("a character needs at least 1 hit point to exist")
     if "conditions" in fields and not (
             isinstance(fields["conditions"], list)
             and all(isinstance(c, str) for c in fields["conditions"])):
@@ -179,7 +186,16 @@ def write_state(tx, *, slug: str, pc: str, fields: dict, by: str,
                                "fields": _clean(dict(fields)),
                                "by": by, "at": at}).single()
     if row is None:
-        raise ValueError(f"no character {pc!r} at table {slug!r}")
+        # NOT "no character" -- the route's own 404 (`_may_write_vitals`,
+        # via `player_of`) already cleared that case before this ever runs:
+        # a PC with no `PLAYS` edge at all is refused there, not here. A
+        # `None` row here means `WRITE_STATE`'s `(pc)-[:VITALS]->(v:Vitals)`
+        # found no `:Vitals` under a PC that DOES exist -- a broken
+        # apparatus, not a missing character -- and the route turns a
+        # `ValueError` here into a 400, so the words must say something a
+        # 400 means rather than reusing the 404's own sentence.
+        raise ValueError(
+            f"{pc!r} at table {slug!r} exists but has no vitals to write")
     return dict(row)
 
 

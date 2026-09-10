@@ -173,6 +173,73 @@ def test_choosing_active_is_own_seat_only_even_for_the_dm(table):
     assert [r["name"] for r in rows if r["active"]] == ["Mira"]
 
 
+OPEN_SLUG = f"{SLUG}-open"
+
+
+@pytest.fixture
+def open_table():
+    """A table on the OPEN deployment -- no `auth.readers`/`identify` patch,
+    so `auth.gated()` is False (per the autouse fixture in `conftest.py`
+    pinning `_ACCOUNTS_EXIST` false) and nobody is ever identified. `solo`
+    is a seat, the same shape any seat is, just named by hand rather than
+    granted through a token."""
+    with neo4j_session() as s:
+        s.run("MERGE (c:Campaign {slug:$slug}) SET c.name = 'PC Routes Open Test'",
+              {"slug": OPEN_SLUG})
+        s.execute_write(lambda tx: roles.seat(tx, slug=OPEN_SLUG, reader="solo",
+                                              role=roles.PLAYER))
+    yield OPEN_SLUG
+    with neo4j_session() as s:
+        s.run(
+            "MATCH (c:Campaign {slug:$slug}) "
+            "OPTIONAL MATCH (p:Player {campaign:$slug}) "
+            "OPTIONAL MATCH (v:Vitals {campaign:$slug}) "
+            "OPTIONAL MATCH (orphan:Entity) WHERE orphan.id STARTS WITH $prefix "
+            "DETACH DELETE c, p, v, orphan",
+            {"slug": OPEN_SLUG, "prefix": f"hb:{OPEN_SLUG}:"},
+        )
+
+
+@pytest.mark.neo4j
+def test_the_open_deployment_can_switch_characters_and_sees_its_own_write(open_table):
+    """Item 2: nobody is identified on this deployment -- no `Authorization`
+    header at all -- but the one person at the machine still gets the
+    spec's §5 switcher, by naming their own seat in `player`, the same
+    field minting already reads to name a seat when nobody is identified.
+
+    Item 6 rides along on the same table: a write with nobody identified
+    stamps `by=""`, and it must read back as `by_me` rather than as
+    somebody else's edit.
+    """
+    client = TestClient(app)
+    vex = client.post("/api/table/character", json={
+        "campaign": open_table, "name": "Vex", "hp_max": 10, "player": "solo"})
+    assert vex.status_code == 200
+    mira = client.post("/api/table/character", json={
+        "campaign": open_table, "name": "Mira", "hp_max": 9, "player": "solo"})
+    assert mira.status_code == 200
+
+    switched = client.post("/api/table/character/active", json={
+        "campaign": open_table, "pc": mira.json()["id"], "player": "solo"})
+    assert switched.status_code == 200
+    rows = client.get(
+        f"/api/table/characters?campaign={open_table}").json()["characters"]
+    assert [r["name"] for r in rows if r["active"]] == ["Mira"]
+
+    # NO SEAT NAMED: still refused, and with 401 -- an anonymous request
+    # that names no seat has nothing for `set_active` to check against.
+    unnamed = client.post("/api/table/character/active", json={
+        "campaign": open_table, "pc": vex.json()["id"]})
+    assert unnamed.status_code == 401
+
+    own_write = client.post("/api/table/character/state", json={
+        "campaign": open_table, "pc": vex.json()["id"], "hp_current": 4})
+    assert own_write.status_code == 200
+    seen = client.get(
+        f"/api/table/character?campaign={open_table}&pc={vex.json()['id']}")
+    assert seen.json()["by_me"] is True
+
+
 def _write(client, token, patch):
     return client.post("/api/table/character/state", **_as(token),
                        json={"campaign": SLUG, "pc": f"hb:{SLUG}:vex", **patch})
@@ -213,7 +280,10 @@ def test_a_dm_write_is_attributed_and_the_player_sees_it(table):
 
 
 @pytest.mark.neo4j
-def test_a_junk_field_and_an_unknown_pc_are_refused(table):
+def test_a_range_violation_an_empty_body_and_an_unknown_pc_are_refused(table):
+    """Named for what it actually covers: an out-of-range value, a body with
+    nothing to write, and an unknown `pc` -- NOT a junk field, which is
+    `test_a_junk_field_is_refused_and_not_silently_dropped` below."""
     client = TestClient(app)
     _mint(client)
     assert _write(client, "k", {"saves_ok": 4}).status_code == 400
@@ -224,3 +294,20 @@ def test_a_junk_field_and_an_unknown_pc_are_refused(table):
                           json={"campaign": SLUG, "pc": f"hb:{SLUG}:ghost",
                                 "hp_current": 1})
     assert missing.status_code == 404
+
+
+@pytest.mark.neo4j
+def test_a_junk_field_is_refused_and_not_silently_dropped(table):
+    """`VitalsRequest` forbids unknown keys (`extra="forbid"`) so a typo like
+    `hp_curent` cannot be dropped on the floor by pydantic while a real field
+    in the same body is applied -- "my heal didn't land" must be a visible
+    422, not a 200 that quietly ignored the typo."""
+    client = TestClient(app)
+    _mint(client)
+    junk_only = _write(client, "k", {"hp_curent": 3})
+    assert junk_only.status_code == 422
+    mixed = _write(client, "k", {"hp_current": 12, "hp_curent": 3})
+    assert mixed.status_code == 422
+    got = client.get(
+        f"/api/table/character?campaign={SLUG}&pc=hb:{SLUG}:vex", **_as("k"))
+    assert got.json()["vitals"]["hp_current"] == 27  # untouched by either
