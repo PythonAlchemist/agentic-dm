@@ -38,14 +38,12 @@ import { CHROME } from '@/lib/palette'
  * rather than locked. An empty screen and a locked one are the two states a
  * reader must never confuse, because only one of them is worth waiting for.
  *
- * FIVE ROOMS, NOT SIX. A player gets Tonight, Party, Cast, Journal and Maps.
- * Character alone is missing on purpose, for the same reason the fork above
- * exists: it is blocked on `ddb-mcp` reading a full sheet. 4 of 5 of this
- * table's D&D Beyond characters are private, and the authenticated scrape
- * returns race, class and ability scores -- nothing a sheet needs. A nav item
- * leading to a room that fails for most of the table is the same mistake as
- * the locked doors this fork exists to remove -- it just fails later.
- * Character lands when `ddb-mcp` can read a full sheet.
+ * SIX ROOMS. A player gets Tonight, Character, Party, Cast, Journal and
+ * Maps. Character used to be withheld while it meant "the D&D Beyond
+ * mirror" -- a room that fails for the four private sheets at this table.
+ * The 2026-09-10 ruling removed the dependency: the live state IS the room,
+ * and the sheet stays on D&D Beyond where the players already keep it.
+ * Party and Character stay separate on purpose (open question 3, ruled).
  *
  * ONE ASK BOX, MOUNTED ONCE, HERE -- spec §5's "reference is a gesture, not a
  * place." It used to live on a single page; every screen this frame wraps now
@@ -67,6 +65,7 @@ export function Shell({
     | 'log'
     | 'told'
     | 'tonight'
+    | 'character'
     | 'cast'
     | 'maps'
   children: ReactNode
@@ -148,6 +147,9 @@ export function Shell({
               <>
                 <Tab href={`/c/${campaign}`} on={section === 'tonight'}>
                   Tonight
+                </Tab>
+                <Tab href={`/c/${campaign}/character`} on={section === 'character'}>
+                  Character
                 </Tab>
                 <Tab href={`/c/${campaign}/party`} on={section === 'party'}>
                   Party

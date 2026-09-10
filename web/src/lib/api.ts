@@ -836,6 +836,36 @@ export interface Portrait {
   caption: string
 }
 
+export interface Vitals {
+  hp_current: number
+  hp_max: number
+  temp: number
+  hit_dice_left: number
+  saves_ok: number
+  saves_fail: number
+  conditions: string[]
+  notes: string
+}
+
+export interface CharacterRow {
+  id: string
+  name: string
+  /** Display-shaped for a non-DM (the /seats ruling): never compare it to
+   *  `Whoami.reader` -- that is what `mine` is for, computed server-side. */
+  player: string
+  active: boolean
+  mine: boolean
+  vitals: Vitals
+}
+
+export interface CharacterOne extends CharacterRow {
+  by: string
+  at: string
+  /** Whether the last writer is the reader looking; the room shows the
+   *  attribution line exactly when this is false and `by` is non-empty. */
+  by_me: boolean
+}
+
 function query(params: Record<string, string | boolean | undefined>): string {
   const pairs = Object.entries(params).filter(([, v]) => v !== undefined && v !== '')
   return pairs.map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&')
@@ -1061,6 +1091,32 @@ export const tableAPI = {
     return postTo<{ dropped: number }>('/table/inventory/drop', {
       campaign, item, holder, at_session: atSession,
     })
+  },
+
+  /** Every character at the table, under its seat. `mine`/`active` are the
+   *  server's answers; the client never compares reader strings. */
+  characters(campaign: string): Promise<{ characters: CharacterRow[] }> {
+    return getJSON(`/table/characters?${query({ campaign })}`)
+  },
+
+  character(campaign: string, pc: string): Promise<CharacterOne> {
+    return getJSON(`/table/character?${query({ campaign, pc })}`)
+  },
+
+  createCharacter(campaign: string, name: string, hpMax: number) {
+    return postTo<{ id: string; name: string; active: boolean }>(
+      '/table/character', { campaign, name, hp_max: hpMax })
+  },
+
+  /** Own seat only -- the server refuses everyone else, DM included. */
+  chooseCharacter(campaign: string, pc: string) {
+    return postTo<{ id: string; name: string }>(
+      '/table/character/active', { campaign, pc })
+  },
+
+  writeVitals(campaign: string, pc: string, patch: Partial<Vitals>) {
+    return postTo<{ vitals: Vitals }>(
+      '/table/character/state', { campaign, pc, ...patch })
   },
 
   /** Something to pin, portray, or open. Scoped to the books this table drew

@@ -34,22 +34,22 @@ describe('the player nav', () => {
     seat = { identified: true, role: 'player', reader: 'kira' }
   })
 
-  it('is the five rooms', async () => {
+  it('is the six rooms', async () => {
     render(<Shell campaign="p13-home" section="tonight"><div /></Shell>)
     await waitFor(() => expect(screen.getByText('Tonight')).toBeTruthy())
-    for (const room of ['Tonight', 'Party', 'Cast', 'Journal', 'Maps']) {
+    for (const room of ['Tonight', 'Character', 'Party', 'Cast', 'Journal', 'Maps']) {
       expect(screen.getByText(room)).toBeTruthy()
     }
   })
 
-  it('offers no Character room while it cannot be read', async () => {
-    // Character is blocked on ddb-mcp reading a full sheet: 4 of 5 of this
-    // table's D&D Beyond characters are private, and the authenticated scrape
-    // returns race, class and abilities only. A nav item leading to a room
-    // that fails for most of the table is worse than none.
+  it('offers the Character room, and it goes to the character route', async () => {
+    // The withholding rationale died with the D&D Beyond dependency: the
+    // live state IS the room (2026-09-10 spec), so the door exists.
     render(<Shell campaign="p13-home" section="tonight"><div /></Shell>)
-    await waitFor(() => expect(screen.getByText('Tonight')).toBeTruthy())
-    expect(screen.queryByText('Character')).toBeNull()
+    await waitFor(() => expect(screen.getByText('Character')).toBeTruthy())
+    expect(screen.getByText('Character').getAttribute('href')).toBe(
+      '/c/p13-home/character',
+    )
   })
 
   it('shows a player none of the DM rooms and no Lab', async () => {
