@@ -532,8 +532,8 @@ class DMTools:
         """Start combat with session attendees as combatants.
 
         Args:
-            session_attendees: List of players from get_session_attendees().
-                Each should have id, name, and optionally active_pc.
+            session_attendees: List of players. Each should have id, name,
+                and optionally active_pc.
             additional_combatants: Optional list of monsters/NPCs to add.
 
         Returns:

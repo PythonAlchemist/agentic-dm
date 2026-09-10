@@ -276,7 +276,7 @@ def homebrew_vocabulary(root_kind: str = "") -> tuple[str, ...]:
     extractor's, so one table feeds both pipelines and adding a type cannot
     leave either silently unaware of it. The types mapped to NO layer are the
     ones excluded, and they are excluded correctly without a hand-written
-    denylist: `ATTENDED`, `PLAYS_AS`, `HAS_CLASS` and their kind are session
+    denylist: `ATTENDED`, `PLAYS`, `HAS_CLASS` and their kind are session
     bookkeeping and runtime state, not the authored world a DM invents.
 
     THEN NARROWED TO WHAT THIS GENERATION COULD SATISFY, which is the larger

@@ -415,11 +415,11 @@ class TestTheVocabularyIsDerived:
         assert set(generator.homebrew_vocabulary()) == expected
 
     def test_session_bookkeeping_is_excluded_without_a_denylist(self):
-        """`ATTENDED` and `PLAYS_AS` are runtime state, not authored world.
+        """`ATTENDED` and `PLAYS` are runtime state, not authored world.
         They fall out because `LAYER_MAP` maps them to no layer -- nothing here
         lists them, so nothing here can forget to."""
         offered = set(generator.homebrew_vocabulary())
-        assert not offered & {"ATTENDED", "PLAYS_AS", "HAS_CLASS", "HAS_RACE"}
+        assert not offered & {"ATTENDED", "PLAYS", "HAS_CLASS", "HAS_RACE"}
         assert "LOCATED_IN" in offered and "GUARDS" in offered
 
 
@@ -434,9 +434,9 @@ class TestBadManifestEntriesAreCountedNotSwallowed:
 
     def test_an_out_of_vocabulary_relationship_is_dropped(self):
         _, edges, dropped = generator.sift_manifest(
-            {"elements": [], "edges": [{"source": "a", "target": "b", "rel_type": "PLAYS_AS"}]}
+            {"elements": [], "edges": [{"source": "a", "target": "b", "rel_type": "PLAYS"}]}
         )
-        assert edges == () and any("PLAYS_AS" in r for r in dropped)
+        assert edges == () and any("PLAYS" in r for r in dropped)
 
     def test_a_self_edge_is_dropped(self):
         _, edges, dropped = generator.sift_manifest(

@@ -106,7 +106,7 @@ class RelationshipType(str, Enum):
     INSTANCE_OF = "INSTANCE_OF"
 
     # Player/Campaign
-    PLAYS_AS = "PLAYS_AS"  # Player -> PC
+    PLAYS = "PLAYS"  # Player -> PC they play; `active` marks the current one
     ATTENDED = "ATTENDED"  # Player -> Session
     BELONGS_TO = "BELONGS_TO"  # Player/PC -> Campaign
     ENEMY_OF = "ENEMY_OF"  # General enmity
@@ -158,7 +158,7 @@ LAYER_MAP: dict[RelationshipType, Layer | None] = {
     # Structural: plane-linking, character sheet, runtime, campaign history
     RelationshipType.INSTANCE_OF: None,
     RelationshipType.BELONGS_TO: None,
-    RelationshipType.PLAYS_AS: None,
+    RelationshipType.PLAYS: None,
     RelationshipType.ATTENDED: None,
     RelationshipType.HAS_CLASS: None,
     RelationshipType.HAS_RACE: None,
