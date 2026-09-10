@@ -112,6 +112,17 @@ describe('the Character room', () => {
       'p13-home', 'Mira', 9))
   })
 
+  // FINDING 17: conditions got a 24-char cap in an earlier batch and names
+  // got nothing -- a 57-character name was accepted live. The mint form's
+  // name input gets a generous cap to match.
+  it('caps how long a character name can be typed when minting', async () => {
+    rows = []
+    render(<CharacterPage />)
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /make your character/i })).toBeTruthy())
+    expect(screen.getByLabelText('name').getAttribute('maxlength')).toBe('80')
+  })
+
   it('tells an unseated DM the truth instead of a door that 400s', async () => {
     rows = []
     who = { reader: 'the-dm', role: 'dm', identified: true }
@@ -227,6 +238,64 @@ describe('the Character room', () => {
       render(<CharacterPage />)
       await waitFor(() => expect(screen.getByText('Vex')).toBeTruthy())
       expect(screen.getByLabelText('add condition').getAttribute('maxlength')).toBe('24')
+    })
+  })
+
+  // FINDING 16: the DM marks damage from the Party room and this screen,
+  // sitting untouched, keeps showing the old number indefinitely -- nothing
+  // ever asks again. A focus event is the cheap fix for the ordinary case:
+  // the reader looked away, not typed anything.
+  describe('refetch on focus (finding 16)', () => {
+    it('picks up a value the DM changed elsewhere when the window regains focus', async () => {
+      render(<CharacterPage />)
+      await waitFor(() => expect(screen.getByText('20 / 27')).toBeTruthy())
+
+      // The DM marks damage from the Party room while this tab sat idle.
+      opened = full({ vitals: vitals({ hp_current: 3 }), by: 'the-dm', by_me: false })
+      fireEvent(window, new Event('focus'))
+
+      await waitFor(() => expect(screen.getByText('3 / 27')).toBeTruthy())
+      expect(screen.getByText(/last changed by the-dm/i)).toBeTruthy()
+    })
+
+    it('also refetches when the tab becomes visible again', async () => {
+      render(<CharacterPage />)
+      await waitFor(() => expect(screen.getByText('20 / 27')).toBeTruthy())
+
+      opened = full({ vitals: vitals({ hp_current: 7 }) })
+      Object.defineProperty(document, 'visibilityState', {
+        value: 'visible', configurable: true,
+      })
+      fireEvent(document, new Event('visibilitychange'))
+
+      await waitFor(() => expect(screen.getByText('7 / 27')).toBeTruthy())
+    })
+
+    // THE ONE MOST LIKELY TO BE SKIPPED, AND THE ONE THAT MATTERS MOST: a
+    // refetch that clobbers a player's own in-progress edit is worse than
+    // the staleness it is meant to fix -- it would silently throw away
+    // keystrokes typed mid-fight. The current HP input's typed draft must
+    // survive a focus refetch untouched, save button and all, even though
+    // the server value underneath it just changed.
+    it('does not clobber an unsaved edit when a focus refetch lands mid-type', async () => {
+      render(<CharacterPage />)
+      await waitFor(() => expect(screen.getByText('20 / 27')).toBeTruthy())
+
+      // The player starts typing a new current-HP value but has not saved.
+      fireEvent.change(screen.getByLabelText('current HP'), { target: { value: '4' } })
+      expect(screen.getByRole('button', { name: 'save' })).toBeTruthy()
+
+      // The DM marks a DIFFERENT number from the Party room in the meantime.
+      opened = full({ vitals: vitals({ hp_current: 3 }), by: 'the-dm', by_me: false })
+      fireEvent(window, new Event('focus'))
+
+      // The fetch happened -- the truthful server value is visible elsewhere
+      // on the screen -- but the player's own untouched keystrokes are not
+      // wiped out by it.
+      await waitFor(() => expect(screen.getByText(/last changed by the-dm/i)).toBeTruthy())
+      expect((screen.getByLabelText('current HP') as HTMLInputElement).value).toBe('4')
+      expect(screen.getByRole('button', { name: 'save' })).toBeTruthy()
+      expect(tableAPI.writeVitals).not.toHaveBeenCalled()
     })
   })
 })

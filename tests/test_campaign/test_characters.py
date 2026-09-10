@@ -202,6 +202,24 @@ def test_the_duplicate_name_refusal_speaks_in_names_not_ids(table):
 
 
 @pytest.mark.neo4j
+def test_create_caps_the_name_length(table):
+    """QA finding 17: a 57-character name was accepted live and minted
+    without complaint. `CONDITION_MAX_LEN` already bounds the other free text
+    this module accepts; a name becomes a URL path segment and a graph id, so
+    it needs a cap too -- generous, but not unbounded."""
+    with neo4j_session() as s:
+        with pytest.raises(ValueError, match="at most"):
+            s.execute_write(lambda tx: characters.create(
+                tx, slug=SLUG, player="kira", name="A" * 81, hp_max=10,
+                by="kira", at="2026-09-10T00:00:00+00:00"))
+        # Right at the cap still mints.
+        made = s.execute_write(lambda tx: characters.create(
+            tx, slug=SLUG, player="kira", name="B" * 80, hp_max=10,
+            by="kira", at="2026-09-10T00:00:00+00:00"))
+        assert made["name"] == "B" * 80
+
+
+@pytest.mark.neo4j
 def test_write_state_dedupes_conditions_on_add(table):
     """Item 1: adding a condition already present is a no-op, not a second
     row -- mutation-verified by deleting the dedupe loop's `if key not in

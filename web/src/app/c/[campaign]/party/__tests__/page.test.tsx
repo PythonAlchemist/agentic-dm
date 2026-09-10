@@ -51,7 +51,16 @@ vi.mock('@/lib/api', () => ({
     give: vi.fn(async () => ({})),
     drop: vi.fn(async () => ({})),
     search: vi.fn(async () => ({ found: [] })),
-    characters: async () => ({ characters: characterRows }),
+    // A FRESH ARRAY (AND FRESH ROW OBJECTS) EVERY CALL, deliberately not the
+    // same `characterRows` reference handed back twice -- a refetch that
+    // returns the exact same object React already holds bails out of
+    // re-rendering (`Object.is` sees no change), which would make a refetch
+    // test pass or fail for the wrong reason. Mutating `characterRows[i]`
+    // between calls is how a test simulates another writer's change landing
+    // on the server.
+    characters: vi.fn(async () => ({
+      characters: characterRows.map((c) => ({ ...c, vitals: { ...c.vitals } })),
+    })),
     writeVitals: vi.fn(async () => ({ vitals: characterRows[0].vitals })),
   },
 }))
@@ -247,6 +256,66 @@ describe('the Party room, forking on the seat', () => {
     await waitFor(() => expect(screen.getByText('Vex')).toBeTruthy())
     const row = screen.getByText('Vex').closest('li')!
     expect(within(row).getByLabelText('hit points').getAttribute('inputmode')).toBe('numeric')
+  })
+
+  // FINDING 16: nothing ever asked the DM's own screen to look again either --
+  // "The table" section IS the surface the DM's pen writes through, so a
+  // stale mark there is just as real a lost update as on the player's side.
+  describe('refetch on focus (finding 16)', () => {
+    it("picks up another writer's change to a character's HP on window focus", async () => {
+      vi.resetModules()
+      vi.doMock('@/lib/role', () => ({ useRuns: () => true }))
+      const { default: Page } = await import('@/app/c/[campaign]/party/page')
+      render(<Page />)
+      await waitFor(() => expect(screen.getByText('Vex')).toBeTruthy())
+      const before = characterRows[0].vitals.hp_current
+      characterRows[0].vitals.hp_current = 3
+      try {
+        fireEvent(window, new Event('focus'))
+        const row = screen.getByText('Vex').closest('li')!
+        await waitFor(() =>
+          expect((within(row).getByLabelText('hit points') as HTMLInputElement).value).toBe('3'))
+      } finally {
+        characterRows[0].vitals.hp_current = before
+      }
+    })
+
+    // THE ONE MOST LIKELY TO BE SKIPPED: a DM mid-typing a mark on one
+    // character must not have it erased because a focus refetch landed while
+    // the OTHER character's row changed underneath it.
+    it('does not clobber a DM mark that has not been saved yet', async () => {
+      vi.resetModules()
+      vi.doMock('@/lib/role', () => ({ useRuns: () => true }))
+      const { default: Page } = await import('@/app/c/[campaign]/party/page')
+      const { tableAPI: api } = await import('@/lib/api')
+      render(<Page />)
+      await waitFor(() => expect(screen.getByText('Vex')).toBeTruthy())
+      const row = screen.getByText('Vex').closest('li')!
+      fireEvent.change(within(row).getByLabelText('hit points'), { target: { value: '5' } })
+      expect(within(row).getByRole('button', { name: 'save' })).toBeTruthy()
+
+      // `writeVitals` IS ONE SHARED MOCK FOR THE WHOLE FILE (like `drop`'s
+      // own comment above notes for a different call) -- an earlier test in
+      // this same describe block already called it once, so the assertion
+      // below has to be "no NEW call", not "never called".
+      const writeCallsBefore = (api.writeVitals as ReturnType<typeof vi.fn>).mock.calls.length
+      const callsBefore = (api.characters as ReturnType<typeof vi.fn>).mock.calls.length
+      const before = characterRows[0].vitals.hp_current
+      characterRows[0].vitals.hp_current = 3
+      try {
+        fireEvent(window, new Event('focus'))
+        await waitFor(() =>
+          expect((api.characters as ReturnType<typeof vi.fn>).mock.calls.length)
+            .toBeGreaterThan(callsBefore))
+        await waitFor(() => expect(screen.getByText('Mira')).toBeTruthy())
+        expect((within(row).getByLabelText('hit points') as HTMLInputElement).value).toBe('5')
+        expect(within(row).getByRole('button', { name: 'save' })).toBeTruthy()
+        expect((api.writeVitals as ReturnType<typeof vi.fn>).mock.calls.length)
+          .toBe(writeCallsBefore)
+      } finally {
+        characterRows[0].vitals.hp_current = before
+      }
+    })
   })
 })
 

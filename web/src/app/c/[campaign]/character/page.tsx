@@ -7,6 +7,7 @@ import { useParams } from 'next/navigation'
 import { Shell } from '@/components/product/Shell'
 import { describeFailure, tableAPI, type CharacterOne, type CharacterRow } from '@/lib/api'
 import { CHROME } from '@/lib/palette'
+import { useRefetchOnFocus } from '@/lib/refetch'
 import { humanizeWhen } from '@/lib/when'
 
 //: A CONDITION IS A CHIP, NOT A PARAGRAPH -- agrees with the backend's own
@@ -16,6 +17,13 @@ import { humanizeWhen } from '@/lib/when'
 //: boundary; a mismatch here only ever makes the client refuse EARLIER than
 //: the server would, never later.
 const CONDITION_MAX_LEN = 24
+
+//: A NAME BECOMES A URL PATH SEGMENT AND A GRAPH ID -- agrees with the
+//: backend's own `characters.NAME_MAX_LEN`, the same hand-kept agreement
+//: `CONDITION_MAX_LEN` above already makes for conditions. A generous cap,
+//: not a tight one: a name is prose a player chose, and the room that shows
+//: it (the Party roster) has room to spare today.
+const NAME_MAX_LEN = 80
 
 /**
  * The live state IS the room. The sheet stays on D&D Beyond, where the
@@ -86,6 +94,16 @@ export default function CharacterPage() {
   }, [campaign])
 
   useEffect(load, [load])
+
+  // QA FINDING 16 -- STALE VITALS, INDEFINITELY. Nothing pushed a DM's mark
+  // to this screen; a player looking away for eight seconds saw the old
+  // number, did arithmetic on it, and silently overwrote the DM's write.
+  // Refetching on focus/visibility fixes the ordinary case -- the reader was
+  // looking away, not typing -- without touching the write contract; see
+  // `useRefetchOnFocus`'s own docstring for what this does not fix, and
+  // `NumberTile`/`Notes`/`Conditions` below for how an unsaved draft survives
+  // the fresh fetch this triggers instead of being clobbered by it.
+  useRefetchOnFocus(load)
 
   const write = (patch: Record<string, number | string[] | string>) => {
     if (!one) return
@@ -372,6 +390,7 @@ function Mint({ campaign, onMade }: { campaign: string; onMade: () => void }) {
         aria-label="name"
         value={name}
         onChange={(e) => setName(e.target.value)}
+        maxLength={NAME_MAX_LEN}
         className="mt-1 w-full rounded-md bg-overlay px-2 py-1 text-ui text-ink"
       />
       <label className="mt-3 block text-label text-ink-faint" htmlFor="pc-hp">

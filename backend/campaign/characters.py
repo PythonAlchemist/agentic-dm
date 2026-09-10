@@ -44,6 +44,16 @@ WRITABLE = frozenset({
 #: that ranges death saves and floors `hp_max` applies here.
 CONDITION_MAX_LEN = 24
 
+#: A NAME BECOMES A URL PATH SEGMENT AND A GRAPH ID (`mint_id(slug,
+#: slugify(name))`), never a good place for unbounded free text -- and
+#: `CONDITION_MAX_LEN` above already bounds the OTHER free text this module
+#: accepts, which left the name as the one validator with nothing at all (a
+#: 57-character name was accepted live and minted without complaint).
+#: Generous rather than tight: a name is prose a player chose for themselves,
+#: not a chip that has to fit beside its siblings in one row the way a
+#: condition does, and the Party roster renders it today with room to spare.
+NAME_MAX_LEN = 80
+
 #: SCOPED BY `campaign`, to agree with what `create`'s message claims. The
 #: id is a `mint_id(slug, ...)`, so today it already encodes the campaign and
 #: no id could collide across two tables -- but a check that reads narrower
@@ -125,6 +135,8 @@ def create(tx, *, slug: str, player: str, name: str, hp_max: int,
     """Mint a character under a seat. The seat's first one is born active."""
     if not name.strip():
         raise ValueError("a character needs a name")
+    if len(name) > NAME_MAX_LEN:
+        raise ValueError(f"a character's name is at most {NAME_MAX_LEN} characters")
     if hp_max < 1:
         raise ValueError("a character needs at least 1 hit point to exist")
     pc_id = mint_id(slug, slugify(name))

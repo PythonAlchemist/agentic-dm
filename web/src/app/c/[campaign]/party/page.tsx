@@ -16,6 +16,7 @@ import {
   type Seat,
 } from '@/lib/api'
 import { CHROME, SOURCE, SOURCE_EDGE, SOURCE_GLYPH } from '@/lib/palette'
+import { useRefetchOnFocus } from '@/lib/refetch'
 import { useRuns } from '@/lib/role'
 
 /**
@@ -81,6 +82,14 @@ function DmParty({ campaign }: { campaign: string }) {
   }, [campaign])
 
   useEffect(load, [load])
+
+  // QA FINDING 16 -- the DM's own mark is the write this room's "The table"
+  // section exists to make; the same staleness applies to the DM's screen,
+  // not only the player's. See `character/page.tsx`'s identical call and
+  // `useRefetchOnFocus`'s docstring for what a refetch here does and does
+  // not fix, and `HpMark`'s own `draft` state for why this does not clobber
+  // a mark the DM is mid-typing.
+  useRefetchOnFocus(load)
 
   const byHolder = new Map<string, Held[]>()
   for (const one of held) {
