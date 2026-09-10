@@ -1246,6 +1246,101 @@ def read_character(http: Request, campaign: str, pc: str) -> dict:
     return _shaped(row, reader=reader, as_dm=as_dm)
 
 
+@router.post("/character/active")
+def choose_active_character(http: Request, request: CharacterRequest) -> dict:
+    """Choose which of THIS reader's characters is active.
+
+    OWN SEAT ONLY, DELIBERATELY -- which character a person is currently
+    playing is not the DM's call, even though their hit points are (spec
+    §6). The refusal lives in `characters.set_active`'s MATCH: a pc the
+    reader does not play matches nothing, so nothing is cleared and the
+    ValueError comes back as the 403.
+    """
+    reader = _reader(http)
+    if not reader:
+        raise HTTPException(
+            status_code=401,
+            detail="choosing needs somebody to be choosing, and this "
+                   "deployment has not identified you")
+    try:
+        with neo4j_session() as session:
+            return session.execute_write(lambda tx: characters.set_active(
+                tx, slug=request.campaign, reader=reader, pc=request.pc))
+    except ValueError as bad:
+        raise HTTPException(status_code=403, detail=str(bad)) from bad
+
+
+class VitalsRequest(BaseModel):
+    campaign: str
+    pc: str
+    hp_current: int | None = None
+    hp_max: int | None = None
+    temp: int | None = None
+    hit_dice_left: int | None = None
+    saves_ok: int | None = None
+    saves_fail: int | None = None
+    conditions: list[str] | None = None
+    notes: str | None = None
+
+
+def _may_write_vitals(http: Request, campaign: str, pc: str) -> str:
+    """The character's OWN player, or the campaign's DM. Nobody else, ever.
+
+    A FIFTH DOOR, AND DELIBERATELY NOT SHAPED LIKE `_may_mint`'s. `_may_mint`
+    asks "is this table yours" -- a plain identity check that falls through
+    to `dm_only`, which is an OWNERSHIP question about the campaign.
+    `write_character_state`'s one departure from reader-scoped writes is a
+    different question entirely: "are you this CHARACTER's own player, or
+    seated in this table's DM chair" -- a role check against `pc`'s owner
+    (`characters.player_of`) and this table's seating (`player.audience`),
+    with no ownership claim involved at all. Folding both questions into one
+    helper would blur `/character/active`'s refusal of the DM together with
+    this route's admission of the DM -- exactly the asymmetry spec §4/§6
+    insist stays apart. So this helper shares no code with `_may_mint`: it
+    checks its own two facts and raises its own two refusals.
+
+    404 BEFORE 403, on purpose: an unknown `pc` is not a permissions
+    question yet, and answering 403 for it would tell a prober that a name
+    they guessed exists at this table under somebody else's seat.
+    """
+    reader = _reader(http)
+    with read_only_session() as session:
+        as_dm = player.audience(
+            session, slug=campaign, reader=reader) == player.DM
+        owner = characters.player_of(session, slug=campaign, pc=pc)
+    if not owner:
+        raise HTTPException(
+            status_code=404, detail=f"no character {pc!r} at this table")
+    if not as_dm and reader != owner:
+        raise HTTPException(
+            status_code=403,
+            detail="only this character's own player or the DM may write "
+                   "its vitals")
+    return reader
+
+
+@router.post("/character/state")
+def write_character_state(http: Request, request: VitalsRequest) -> dict:
+    """Write vitals, stamping who and when.
+
+    OWN PLAYER, OR THE DM -- the one departure from reader-scoped writes,
+    because "take twelve damage" is a thing the DM says and marks (spec §4).
+    The obligation that buys it: every write stamps `by`/`at`, and the room
+    shows them whenever the last writer was not the reader looking. Nobody
+    else, ever: another seated player and a seatless reader are both refused
+    by `_may_write_vitals`.
+    """
+    reader = _may_write_vitals(http, request.campaign, request.pc)
+    fields = request.model_dump(exclude_none=True, exclude={"campaign", "pc"})
+    try:
+        with neo4j_session() as session:
+            return session.execute_write(lambda tx: characters.write_state(
+                tx, slug=request.campaign, pc=request.pc, fields=fields,
+                by=reader, at=now_iso()))
+    except ValueError as bad:
+        raise HTTPException(status_code=400, detail=str(bad)) from bad
+
+
 # --------------------------------------------------------------- images
 
 

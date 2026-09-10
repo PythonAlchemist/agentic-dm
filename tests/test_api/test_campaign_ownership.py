@@ -64,8 +64,19 @@ READ_ONLY_POSTS: frozenset[str] = frozenset()
 #: `dm_only`, earned below by
 #: `test_may_mint_still_asks_the_ownership_question` the same way `_may_move`
 #: is earned by `test_the_second_door_still_falls_through_to_the_guard`.
+#:
+#: `_may_write_vitals` IS A FIFTH, AND SHAPED LIKE NONE OF THE OTHERS FOUR.
+#: `write_character_state` is the one write where a DM may touch ANOTHER
+#: person's own data -- "take twelve damage" is a thing a table says (spec
+#: §4) -- so neither `guard`'s ownership question nor `_may_mint`'s
+#: identity-or-`dm_only` shape applies: this is a role check against the
+#: TARGET CHARACTER's own owner (`characters.player_of`) and this table's
+#: seating (`player.audience`), with no campaign-ownership claim involved at
+#: all. It earns its place below by
+#: `test_may_write_vitals_still_asks_the_ownership_question`, the same
+#: discipline `_may_mint` and `may_touch` are held to.
 OWNERSHIP_CHECKS = frozenset({"guard", "dm_only", "_may_move", "may_touch",
-                              "_may_mint"})
+                              "_may_mint", "_may_write_vitals"})
 
 #: Writes a PLAYER is supposed to be able to make to a table they do not own.
 #:
@@ -78,7 +89,23 @@ OWNERSHIP_CHECKS = frozenset({"guard", "dm_only", "_may_move", "may_touch",
 #: one property on one edge, keyed to the reader the gate identified -- there
 #: is no `reader` field in its body to forge. An entry added here without that
 #: property is a hole, so the list stays short and every addition is argued.
-PLAYER_WRITES = frozenset({"answer_sitting"})
+#:
+#: `choose_active_character` NARROWS THE SAME WAY. `characters.SET_ACTIVE`'s
+#: own MATCH keys on `(:Player {reader:$reader})` first, so the write can only
+#: ever re-point an edge the CALLER already holds; naming another seat's `pc`
+#: matches nothing and 403s rather than clearing anything. There is no
+#: `reader` field in the body to forge, so this is `answer_sitting`'s shape,
+#: not `create_character`'s -- unlike `create_character` (which reaches
+#: another seat through `player` and needs the real `_may_mint`/`dm_only`
+#: check in `OWNERSHIP_CHECKS`), this route can NEVER touch another seat's
+#: data no matter what the body says.
+#:
+#: `write_character_state` DOES NOT BELONG HERE, DELIBERATELY. Its body names
+#: the TARGET character in `pc`, and a DM is meant to be able to write another
+#: person's vitals through it (spec §4) -- the opposite of "keyed to the
+#: caller with nothing to forge". That is a real authority question, answered
+#: by `_may_write_vitals` in `OWNERSHIP_CHECKS` above, not by this exemption.
+PLAYER_WRITES = frozenset({"answer_sitting", "choose_active_character"})
 
 
 def _handlers(paths: tuple[Path, ...] = ROUTES) -> list[tuple[ast.FunctionDef, set]]:
@@ -176,6 +203,35 @@ class TestEveryWriteRouteIsGuarded:
             "_may_mint no longer falls through to dm_only -- a player could "
             "mint a character under any seat while the sweep above stays "
             "green")
+
+    def test_may_write_vitals_still_asks_the_ownership_question(self):
+        """`_may_write_vitals` is a fifth door, and the one with no fast
+        identity path and no fall-through to `guard` or `dm_only` at all:
+        the DM's power here is a role check against THIS CHARACTER's own
+        owner (`characters.player_of`) and this table's seating
+        (`player.audience`), never a claim on the campaign. Hollow this out
+        to always admit the caller and any seated player could rewrite
+        another player's hit points while the sweep above stays green,
+        because it only asks whether the NAME `_may_write_vitals` appears in
+        the route -- the same blind spot `_may_mint`'s earning test closes
+        for `dm_only`.
+        """
+        tree = ast.parse(
+            Path("backend/api/routes/table.py").read_text(encoding="utf-8"))
+        bodies = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_may_write_vitals"
+        ]
+        assert len(bodies) == 1, (
+            "_may_write_vitals is named in OWNERSHIP_CHECKS but not defined")
+        names = {
+            n.attr for n in ast.walk(bodies[0]) if isinstance(n, ast.Attribute)
+        }
+        assert {"audience", "player_of"} <= names, (
+            "_may_write_vitals no longer checks player.audience and "
+            "characters.player_of -- the sweep cannot see that it still "
+            "refuses a mismatched writer")
 
     def test_may_touch_still_asks_the_ownership_question(self):
         """`may_touch` is in OWNERSHIP_CHECKS only because its body applies
@@ -322,9 +378,15 @@ class TestEveryRouteKnowsItsCaller:
 #: `test_may_mint_still_asks_the_ownership_question`, the same way
 #: `_may_move`'s single earning test above covers its membership in both
 #: sets.
+#:
+#: `_may_write_vitals` is a fifth: `write_character_state` calls it, not
+#: `_reader` or `player.audience` directly -- earned above, for
+#: `OWNERSHIP_CHECKS`, by `test_may_write_vitals_still_asks_the_ownership_
+#: question`, the same double-duty `_may_mint`'s entry already carries.
 CALLER_CHECKS = frozenset({
     "dm_only", "guard", "may_touch", "_reader", "reader_of", "audience",
     "may_see", "_for_player", "_may_move", "_at_this_table", "_may_mint",
+    "_may_write_vitals",
 })
 
 #: A route that takes a `Request` and calls nothing in `CALLER_CHECKS`, kept

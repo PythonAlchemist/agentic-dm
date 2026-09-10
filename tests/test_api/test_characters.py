@@ -145,3 +145,82 @@ def test_an_unknown_character_is_a_404_and_a_nameless_one_a_400(table):
         **_as("k")).status_code == 404
     assert _mint(client, name="   ").status_code == 400
     assert _mint(client, name="Vex", hp_max=0).status_code == 400
+
+
+# ---------------------------------------------------- choosing and writing
+
+
+@pytest.mark.neo4j
+def test_choosing_active_is_own_seat_only_even_for_the_dm(table):
+    client = TestClient(app)
+    _mint(client)                                  # kira: Vex (active)
+    _mint(client, name="Mira", hp_max=9)           # kira: Mira
+    switched = client.post("/api/table/character/active", **_as("k"),
+                           json={"campaign": SLUG, "pc": f"hb:{SLUG}:mira"})
+    assert switched.status_code == 200
+    rows = client.get(f"/api/table/characters?campaign={SLUG}",
+                      **_as("k")).json()["characters"]
+    assert [r["name"] for r in rows if r["active"]] == ["Mira"]
+    # ANOTHER SEAT'S CHARACTER: refused, for brannock AND for the DM --
+    # which character a person is playing is not the DM's call (spec §6).
+    for token in ("b", "d"):
+        assert client.post(
+            "/api/table/character/active", **_as(token),
+            json={"campaign": SLUG, "pc": f"hb:{SLUG}:mira"},
+        ).status_code == 403
+    rows = client.get(f"/api/table/characters?campaign={SLUG}",
+                      **_as("k")).json()["characters"]
+    assert [r["name"] for r in rows if r["active"]] == ["Mira"]
+
+
+def _write(client, token, patch):
+    return client.post("/api/table/character/state", **_as(token),
+                       json={"campaign": SLUG, "pc": f"hb:{SLUG}:vex", **patch})
+
+
+@pytest.mark.neo4j
+def test_write_authority_all_four_cases(table):
+    """Spec §9 verbatim: own player writes, DM writes, ANOTHER SEATED PLAYER
+    IS REFUSED, a reader with no seat is refused."""
+    client = TestClient(app)
+    _mint(client)
+    assert _write(client, "k", {"hp_current": 20}).status_code == 200
+    assert _write(client, "d", {"hp_current": 8}).status_code == 200
+    assert _write(client, "b", {"hp_current": 1}).status_code == 403
+    assert _write(client, "s", {"hp_current": 1}).status_code == 403
+    got = client.get(
+        f"/api/table/character?campaign={SLUG}&pc=hb:{SLUG}:vex", **_as("k"))
+    assert got.json()["vitals"]["hp_current"] == 8
+
+
+@pytest.mark.neo4j
+def test_a_dm_write_is_attributed_and_the_player_sees_it(table):
+    client = TestClient(app)
+    _mint(client)
+    _write(client, "d", {"hp_current": 15, "conditions": ["poisoned"]})
+    got = client.get(
+        f"/api/table/character?campaign={SLUG}&pc=hb:{SLUG}:vex",
+        **_as("k")).json()
+    assert got["by"] == "the-dm"
+    assert got["by_me"] is False
+    assert got["at"]  # stamped server-side by now_iso
+    own = _write(client, "k", {"hp_current": 16})
+    assert own.status_code == 200
+    again = client.get(
+        f"/api/table/character?campaign={SLUG}&pc=hb:{SLUG}:vex",
+        **_as("k")).json()
+    assert again["by_me"] is True
+
+
+@pytest.mark.neo4j
+def test_a_junk_field_and_an_unknown_pc_are_refused(table):
+    client = TestClient(app)
+    _mint(client)
+    assert _write(client, "k", {"saves_ok": 4}).status_code == 400
+    empty = client.post("/api/table/character/state", **_as("k"),
+                        json={"campaign": SLUG, "pc": f"hb:{SLUG}:vex"})
+    assert empty.status_code == 400
+    missing = client.post("/api/table/character/state", **_as("k"),
+                          json={"campaign": SLUG, "pc": f"hb:{SLUG}:ghost",
+                                "hp_current": 1})
+    assert missing.status_code == 404
